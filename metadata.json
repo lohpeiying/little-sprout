@@ -1,0 +1,6 @@
+{
+  "name": "Little Sprout Studio",
+  "description": "A cozy, screen-time mindful bilingual preschool learning companion for ages 1 to 6 with interactive 2D canvas games, phonics breakdown, songs, virtual pets, photo exploration, art portfolio, and parent insights.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
