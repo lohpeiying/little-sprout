@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AgeTierId, GameLanguage } from '../types';
+import { AgeTierId, GameLanguage, MathChallenge } from '../types';
 import { MATH_CHALLENGES } from '../data/curriculum';
 import { playPopSound, playSuccessChime, speakText } from '../utils/audio';
 import { toChineseNumber } from '../utils/chineseGame';
@@ -13,6 +13,157 @@ interface MathCanvasGameProps {
   onUnlockMathBadge: () => void;
 }
 
+const MATH_EMOJIS = ['🍎', '🦆', '⭐', '🍓', '🐢', '🌸', '🎈', '🍪', '🦋', '🍊'];
+
+function makeUniqueChoices(answer: number, minVal: number, maxVal: number): number[] {
+  const set = new Set<number>([answer]);
+  let guard = 0;
+  while (set.size < 3 && guard < 40) {
+    guard += 1;
+    const offset = Math.floor(Math.random() * 5) - 2;
+    const cand = Math.max(minVal, Math.min(maxVal, answer + (offset === 0 ? 1 : offset)));
+    set.add(cand);
+  }
+  while (set.size < 3) {
+    set.add(answer + set.size);
+  }
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+function buildFreshMathDeck(ageTier: AgeTierId): MathChallenge[] {
+  const base = [...MATH_CHALLENGES.filter((m) => m.ageTier === ageTier)];
+  const generated: MathChallenge[] = [];
+  const randEmoji = () => MATH_EMOJIS[Math.floor(Math.random() * MATH_EMOJIS.length)];
+
+  if (ageTier === '1-2') {
+    for (let i = 0; i < 6; i++) {
+      const n = 1 + Math.floor(Math.random() * 5);
+      const emoji = randEmoji();
+      generated.push({
+        id: `gen-12-${Date.now()}-${i}-${Math.random()}`,
+        ageTier,
+        kind: 'count',
+        title: `Count ${n}`,
+        titleZh: `数一数 ${toChineseNumber(n)}`,
+        questionEn: `Tap and count! How many ${emoji} do you see?`,
+        questionZh: `点一点数一数！图上有几个 ${emoji}？`,
+        leftCount: n,
+        rightCount: 0,
+        answer: n,
+        choices: makeUniqueChoices(n, 1, 6),
+        emoji,
+      });
+    }
+  } else if (ageTier === '3-4') {
+    for (let i = 0; i < 6; i++) {
+      const emoji = randEmoji();
+      if (i % 2 === 0) {
+        const a = 1 + Math.floor(Math.random() * 4);
+        const b = 1 + Math.floor(Math.random() * 4);
+        const ans = a + b;
+        generated.push({
+          id: `gen-34-add-${Date.now()}-${i}-${Math.random()}`,
+          ageTier,
+          kind: 'add',
+          title: `Add ${a} + ${b}`,
+          titleZh: `加法 ${toChineseNumber(a)} 加 ${toChineseNumber(b)}`,
+          questionEn: `${a} ${emoji} + ${b} more ${emoji} = how many?`,
+          questionZh: `${toChineseNumber(a)}个 ${emoji} 加上 ${toChineseNumber(b)}个 ${emoji} 一共有几个？`,
+          leftCount: a,
+          rightCount: b,
+          answer: ans,
+          choices: makeUniqueChoices(ans, 2, 10),
+          emoji,
+        });
+      } else {
+        const total = 3 + Math.floor(Math.random() * 5);
+        const take = 1 + Math.floor(Math.random() * Math.min(3, total - 1));
+        const ans = total - take;
+        generated.push({
+          id: `gen-34-sub-${Date.now()}-${i}-${Math.random()}`,
+          ageTier,
+          kind: 'subtract',
+          title: `Take Away ${take}`,
+          titleZh: `减法 ${toChineseNumber(total)} 减 ${toChineseNumber(take)}`,
+          questionEn: `${total} ${emoji} take away ${take} = how many left?`,
+          questionZh: `${toChineseNumber(total)}个 ${emoji} 拿走 ${toChineseNumber(take)}个，还剩几个？`,
+          leftCount: total,
+          rightCount: take,
+          answer: ans,
+          choices: makeUniqueChoices(ans, 1, 8),
+          emoji,
+        });
+      }
+    }
+  } else {
+    for (let i = 0; i < 6; i++) {
+      const emoji = randEmoji();
+      if (i % 3 === 0) {
+        const left = 2 + Math.floor(Math.random() * 7);
+        const ans = 10 - left;
+        generated.push({
+          id: `gen-56-bond-${Date.now()}-${i}-${Math.random()}`,
+          ageTier,
+          kind: 'bond',
+          title: 'Make 10 Friends',
+          titleZh: '凑十好朋友',
+          questionEn: `${left} dots are filled — how many more make 10?`,
+          questionZh: `已经有${toChineseNumber(left)}个圆点，再加几个凑成十？`,
+          leftCount: left,
+          rightCount: ans,
+          answer: ans,
+          choices: makeUniqueChoices(ans, 1, 9),
+          emoji,
+        });
+      } else if (i % 3 === 1) {
+        const a = 3 + Math.floor(Math.random() * 6);
+        const b = 2 + Math.floor(Math.random() * 6);
+        const ans = a + b;
+        generated.push({
+          id: `gen-56-add-${Date.now()}-${i}-${Math.random()}`,
+          ageTier,
+          kind: 'add',
+          title: `Add to ${ans}`,
+          titleZh: `${toChineseNumber(a)} 加 ${toChineseNumber(b)}`,
+          questionEn: `${a} ${emoji} + ${b} ${emoji} = how many altogether?`,
+          questionZh: `${toChineseNumber(a)}个 ${emoji} 加上 ${toChineseNumber(b)}个 ${emoji} 一共有多少个？`,
+          leftCount: a,
+          rightCount: b,
+          answer: ans,
+          choices: makeUniqueChoices(ans, 4, 16),
+          emoji,
+        });
+      } else {
+        const start = (1 + Math.floor(Math.random() * 4)) * 2;
+        const seq = [start, start + 2, start + 4];
+        const ans = start + 6;
+        generated.push({
+          id: `gen-56-skip-${Date.now()}-${i}-${Math.random()}`,
+          ageTier,
+          kind: 'skip',
+          title: 'Skip Count by 2s',
+          titleZh: '两个两个数',
+          questionEn: `Count by 2s: ${seq.join(', ')}, what comes next?`,
+          questionZh: `两个两个跳着数：${seq.join('、')}，下一个是几？`,
+          leftCount: 4,
+          rightCount: 0,
+          sequence: seq,
+          answer: ans,
+          choices: makeUniqueChoices(ans, 6, 18),
+          emoji,
+        });
+      }
+    }
+  }
+
+  const combined = [...generated, ...base];
+  for (let i = combined.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [combined[i], combined[j]] = [combined[j], combined[i]];
+  }
+  return combined;
+}
+
 export const MathCanvasGame: React.FC<MathCanvasGameProps> = ({
   ageTier,
   lang = 'en',
@@ -23,7 +174,7 @@ export const MathCanvasGame: React.FC<MathCanvasGameProps> = ({
   const isZh = lang === 'zh';
   const [replyLang, setReplyLang] = useState<GameLanguage>(lang);
   const replyInZh = replyLang === 'zh';
-  const problems = MATH_CHALLENGES.filter((m) => m.ageTier === ageTier);
+  const [problems, setProblems] = useState<MathChallenge[]>(() => buildFreshMathDeck(ageTier));
   const [problemIdx, setProblemIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [tappedCount, setTappedCount] = useState(0);
@@ -39,6 +190,7 @@ export const MathCanvasGame: React.FC<MathCanvasGameProps> = ({
 
   useEffect(() => {
     setReplyLang(lang);
+    setProblems(buildFreshMathDeck(ageTier));
     setProblemIdx(0);
     setTappedCount(0);
     setSelectedChoice(null);
@@ -429,7 +581,14 @@ export const MathCanvasGame: React.FC<MathCanvasGameProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setProblemIdx((i) => i + 1)}
+            onClick={() => {
+              if (problemIdx + 1 >= problems.length) {
+                setProblems(buildFreshMathDeck(ageTier));
+                setProblemIdx(0);
+              } else {
+                setProblemIdx((i) => i + 1);
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl bg-[#2B241D] hover:bg-[#1E1914] text-white text-xs font-semibold cursor-pointer"
           >
             {replyInZh ? '下一题' : 'Next Question'}

@@ -152,7 +152,10 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
     });
   }, [allWordsPool, selectedTier, categoryFilter, themeFilter]);
 
-  // Daily rotation: deterministic fresh unpracticed word per child/date/tier
+  // Fresh session seed so Words & Matching pick new words on every play
+  const [sessionWordSeed] = useState<number>(() => Math.floor(Math.random() * 100000));
+
+  // Daily/play rotation: fresh unpracticed word per play & child
   const dailyWordId = useMemo(() => {
     if (filteredWords.length === 0) return null;
     const todayKey = new Date().toISOString().slice(0, 10);
@@ -160,9 +163,11 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
       (w) => !activeChild.stats.wordsMastered.includes(w.id)
     );
     const pool = unmastered.length > 0 ? unmastered : filteredWords;
-    const idx = hashString(`${todayKey}:${activeChild.id}:${selectedTier}`) % pool.length;
+    const idx =
+      (hashString(`${todayKey}:${activeChild.id}:${selectedTier}`) + sessionWordSeed) %
+      pool.length;
     return pool[idx]?.id || filteredWords[0].id;
-  }, [filteredWords, activeChild.id, activeChild.stats.wordsMastered, selectedTier]);
+  }, [filteredWords, activeChild.id, activeChild.stats.wordsMastered, selectedTier, sessionWordSeed]);
 
   // Keep age tier & daily word synced when switching between children
   useEffect(() => {
@@ -189,8 +194,14 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
   const matchingWords = useMemo(() => {
     const tierWords = allWordsPool.filter((w) => w.ageTier === selectedTier);
     const pairCount = selectedTier === '1-2' ? 3 : selectedTier === '3-4' ? 4 : 6;
-    return tierWords.slice(0, pairCount);
-  }, [allWordsPool, selectedTier]);
+    const unmastered = fisherYatesShuffle(
+      tierWords.filter((w) => !activeChild.stats.wordsMastered.includes(w.id))
+    );
+    const mastered = fisherYatesShuffle(
+      tierWords.filter((w) => activeChild.stats.wordsMastered.includes(w.id))
+    );
+    return [...unmastered, ...mastered].slice(0, pairCount);
+  }, [allWordsPool, selectedTier, deckSeed, activeChild.stats.wordsMastered]);
 
   const matchingDeck: MatchCard[] = useMemo(() => {
     const cards: MatchCard[] = [];
@@ -287,7 +298,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
       if (card.wordId !== guidedTargetWord.id) {
         setMatchAttempts((a) => a + 1);
         setConsecutiveMisses((m) => m + 1);
-        const tappedWord = CURRICULUM_WORDS.find((w) => w.id === card.wordId);
+        const tappedWord = allWordsPool.find((w) => w.id === card.wordId);
         const msg = isZh
           ? tappedWord
             ? `这是“${tappedWord.chinese}（${tappedWord.pinyin}）”，再听一听，找找“${guidedTargetWord.chinese}”在哪里！`
@@ -346,7 +357,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
       if (firstCard && secondCard && firstCard.wordId === secondCard.wordId) {
         setTimeout(() => {
           playSuccessChime();
-          const wordObj = CURRICULUM_WORDS.find((w) => w.id === firstCard.wordId);
+          const wordObj = allWordsPool.find((w) => w.id === firstCard.wordId);
           const nextMatched = [...matchedIds, firstCard.wordId];
           setMatchedIds(nextMatched);
           setFlippedKeys([]);
@@ -554,7 +565,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
                   ? 'Shape Sorter'
                   : 'Letter Puzzle',
               },
-              { id: 'rewards', label: isZh ? '徽章与星星榜' : 'Badges & Board' },
+              { id: 'rewards', label: isZh ? '徽章与星星榜' : 'Badges & Leaderboard' },
             ] as const
           ).map((tab) => (
             <button

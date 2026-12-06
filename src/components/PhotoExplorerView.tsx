@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChildProfile, PhotoDiscoveryItem } from '../types';
 import { playPopSound, playSuccessChime, speakText } from '../utils/audio';
 import { mediaDb } from '../utils/mediaDb';
-import { Camera, Loader2, Sparkles, Upload, Volume2 } from 'lucide-react';
+import { Camera, Loader2, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
 
 interface PhotoExplorerViewProps {
   activeChild: ChildProfile;
@@ -310,30 +310,64 @@ export const PhotoExplorerView: React.FC<PhotoExplorerViewProps> = ({
         {/* Discovery Shelf */}
         {history.length > 0 && (
           <div className="mt-6 pt-5 border-t border-[#EFE6D7]">
-            <h3 className="text-sm font-semibold text-[#2B241D] mb-3">
-              {activeChild.name}’s Real-World Discovery Album
-            </h3>
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <h3 className="text-sm font-semibold text-[#2B241D]">
+                {activeChild.name}’s Real-World Discovery Album
+              </h3>
+              <button
+                type="button"
+                onClick={async () => {
+                  await mediaDb.clearChildDiscoveries(activeChild.id);
+                  setHistory([]);
+                  setResult(null);
+                  setCapturedDataUrl('');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDD1BE] bg-white hover:bg-[#FAF4E8] text-xs font-medium text-[#5C5045] cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-[#B91C1C]" />
+                Clear Album
+              </button>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {history.slice(0, 4).map((item) => (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setResult(item);
-                    setCapturedDataUrl(item.imageDataUrl);
-                  }}
-                  className="text-left bg-[#FDF9F0] border border-[#E8DFD1] rounded-xl p-2.5 hover:border-[#3D7A5A] transition-colors cursor-pointer"
+                  className="relative bg-[#FDF9F0] border border-[#E8DFD1] rounded-xl p-2.5 hover:border-[#3D7A5A] transition-colors"
                 >
-                  <img
-                    src={item.imageDataUrl}
-                    alt={item.englishWord}
-                    className="w-full h-24 object-cover rounded-lg mb-2"
-                  />
-                  <p className="text-sm font-semibold text-[#2B241D] truncate">
-                    {item.englishWord} · {item.chineseWord}
-                  </p>
-                  <p className="text-[11px] text-[#6E6155] truncate">{item.phonicsBreakdown}</p>
-                </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await mediaDb.deleteDiscovery(item.id);
+                      setHistory((prev) => prev.filter((x) => x.id !== item.id));
+                      if (result?.id === item.id) {
+                        setResult(null);
+                        setCapturedDataUrl('');
+                      }
+                    }}
+                    aria-label={`Delete ${item.englishWord} discovery`}
+                    className="absolute top-3.5 right-3.5 p-1.5 rounded-lg bg-white/90 border border-[#E8DFD1] text-[#7A6D61] hover:text-[#B91C1C] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResult(item);
+                      setCapturedDataUrl(item.imageDataUrl);
+                    }}
+                    className="w-full text-left cursor-pointer"
+                  >
+                    <img
+                      src={item.imageDataUrl}
+                      alt={item.englishWord}
+                      className="w-full h-24 object-cover rounded-lg mb-2"
+                    />
+                    <p className="text-sm font-semibold text-[#2B241D] truncate">
+                      {item.englishWord} · {item.chineseWord}
+                    </p>
+                    <p className="text-[11px] text-[#6E6155] truncate">{item.phonicsBreakdown}</p>
+                  </button>
+                </div>
               ))}
             </div>
           </div>

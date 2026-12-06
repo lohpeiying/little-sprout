@@ -48,7 +48,7 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
     mediaDb.getStories().then((list) => {
       const filtered = list.filter((s) => s.childId === activeChild.id);
       setSavedStories(filtered);
-      if (filtered.length > 0) setActiveStory(filtered[0]);
+      setActiveStory(filtered.length > 0 ? filtered[0] : null);
     });
     mediaDb.getArtworks().then((list) => {
       setArtworks(list.filter((a) => a.childId === activeChild.id));
@@ -387,22 +387,36 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
           </div>
         )}
 
-        {savedStories.length > 1 && (
-          <div className="flex flex-wrap gap-2 mt-4">
-            {savedStories.slice(0, 5).map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => setActiveStory(st)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
-                  activeStory?.id === st.id
-                    ? 'bg-[#2B241D] text-white border-[#2B241D]'
-                    : 'bg-[#FDF9F0] text-[#5C5045] border-[#E8DFD1]'
-                }`}
-              >
-                {st.title}
-              </button>
-            ))}
+        {savedStories.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-4">
+            <div className="flex flex-wrap gap-2">
+              {savedStories.slice(0, 5).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setActiveStory(st)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                    activeStory?.id === st.id
+                      ? 'bg-[#2B241D] text-white border-[#2B241D]'
+                      : 'bg-[#FDF9F0] text-[#5C5045] border-[#E8DFD1]'
+                  }`}
+                >
+                  {st.title}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                await Promise.all(savedStories.map((s) => mediaDb.deleteStory(s.id)));
+                setSavedStories([]);
+                setActiveStory(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDD1BE] bg-white hover:bg-[#FAF4E8] text-xs font-medium text-[#5C5045] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-[#B91C1C]" />
+              Clear Saved Stories
+            </button>
           </div>
         )}
       </div>
@@ -537,12 +551,36 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
 
         {artworks.length > 0 && (
           <div className="mt-5 pt-4 border-t border-[#EFE6D7]">
-            <p className="text-xs font-semibold text-[#7A6D61] mb-3">
-              Saved Drawings ({artworks.length})
-            </p>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <p className="text-xs font-semibold text-[#7A6D61]">
+                Saved Drawings ({artworks.length})
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  await Promise.all(artworks.map((a) => mediaDb.deleteArtwork(a.id)));
+                  setArtworks([]);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDD1BE] bg-white hover:bg-[#FAF4E8] text-xs font-medium text-[#5C5045] cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-[#B91C1C]" />
+                Clear Drawings
+              </button>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {artworks.slice(0, 4).map((art) => (
-                <div key={art.id} className="bg-[#FDF9F0] border border-[#E8DFD1] rounded-xl p-2.5">
+                <div key={art.id} className="relative bg-[#FDF9F0] border border-[#E8DFD1] rounded-xl p-2.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await mediaDb.deleteArtwork(art.id);
+                      setArtworks((prev) => prev.filter((x) => x.id !== art.id));
+                    }}
+                    aria-label={`Delete ${art.title}`}
+                    className="absolute top-3.5 right-3.5 p-1.5 rounded-lg bg-white/90 border border-[#E8DFD1] text-[#7A6D61] hover:text-[#B91C1C] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                   <img src={art.dataUrl} alt={art.title} className="w-full h-24 object-contain bg-white rounded-lg mb-2" />
                   <p className="text-xs font-semibold text-[#2B241D] truncate">{art.title}</p>
                   <p className="text-[11px] text-[#7A6D61]">

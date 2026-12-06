@@ -20,6 +20,7 @@ import {
   Droplets,
   Heart,
   Palette,
+  RotateCcw,
   Shirt,
   Sparkles,
   Trash2,
@@ -895,9 +896,36 @@ export const VirtualPetView: React.FC<VirtualPetViewProps> = ({
                       </div>
                     ))}
                   </div>
-                  <p className="text-xs text-[#6E6155] mt-3 pt-2.5 border-t border-[#EAE1D2]">
-                    Last meal: <strong className="text-[#2B241D]">{pet.lastFedMeal}</strong>
-                  </p>
+                  <div className="mt-3 pt-2.5 border-t border-[#EAE1D2] flex items-center justify-between gap-2">
+                    <p className="text-xs text-[#6E6155]">
+                      Last meal: <strong className="text-[#2B241D]">{pet.lastFedMeal || 'Not fed yet'}</strong>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdatePet({
+                          ...pet,
+                          hunger: 85,
+                          hydration: 85,
+                          happiness: 90,
+                          energy: 85,
+                          cleanliness: 90,
+                          lastFedMeal: 'Not fed yet',
+                          scheduleCompleted: [],
+                          outfit: 'none',
+                          hat: 'none',
+                          environment: 'meadow',
+                          decorations: [],
+                          nextMealDueAt: Date.now() + pet.feedingIntervalMin * 60 * 1000,
+                        });
+                        setPetMessage(`${pet.name}’s care checklist, outfit, and room were reset!`);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DDD1BE] bg-white hover:bg-[#FAF4E8] text-[11px] font-semibold text-[#5C5045] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Reset Pet
+                    </button>
+                  </div>
                 </div>
 
                 <div className="bg-[#FDF9F0] border border-[#E8DFD1] rounded-2xl p-4">

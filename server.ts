@@ -26,13 +26,16 @@ function getGeminiClient() {
   });
 }
 
+let cachedTtsClient: GoogleGenAI | null = null;
+
 // speechMetadata and speechConfig require v1beta (SDK 3.0+ defaults to v1).
 function getTtsClient() {
+  if (cachedTtsClient) return cachedTtsClient;
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not configured on the server.");
   }
-  return new GoogleGenAI({
+  cachedTtsClient = new GoogleGenAI({
     apiKey,
     apiVersion: "v1beta",
     httpOptions: {
@@ -41,6 +44,7 @@ function getTtsClient() {
       },
     },
   });
+  return cachedTtsClient;
 }
 
 function getErrorStatusAndMessage(err: unknown): { status: number; message: string } {
@@ -65,13 +69,14 @@ const ttsServerCache = new Map<string, string>();
 
 app.post("/api/tts", async (req, res) => {
   try {
-    const { text, style, voiceName, lang, singing, ttsMode } = req.body as {
+    const { text, style, voiceName, lang, singing, ttsMode, songTitle } = req.body as {
       text?: string;
       style?: string;
       voiceName?: string;
       lang?: "en" | "zh";
       singing?: boolean;
       ttsMode?: "singAlong" | "phonicsSlow" | "standard";
+      songTitle?: string;
     };
 
     if (!text || !text.trim()) {
@@ -86,22 +91,31 @@ app.post("/api/tts", async (req, res) => {
         : "en";
 
     const allowedVoices = ["Puck", "Charon", "Kore", "Fenrir", "Zephyr"];
+    const isSinging = ttsMode === "singAlong" || Boolean(singing);
     const chosenVoice =
-      voiceName && allowedVoices.includes(voiceName)
+      isSinging && detectedLang === "zh"
+        ? "Kore"
+        : voiceName && allowedVoices.includes(voiceName)
         ? voiceName
         : detectedLang === "zh"
         ? "Zephyr"
         : "Kore";
 
+    const cleanSongTitle = songTitle ? songTitle.trim().slice(0, 80) : "";
+    const zhSongHint = cleanSongTitle ? `《${cleanSongTitle}》` : "";
+    const enSongHint = cleanSongTitle ? ` "${cleanSongTitle}"` : "";
+
     const defaultStyle =
       detectedLang === "zh"
         ? ttsMode === "phonicsSlow"
-          ? "你是一位专业中文幼师正在教小朋友汉语拼音和标准声调。请用纯粹标准的普通话，放慢语速、清晰柔和、字正腔圆地示范读出每个汉字发音和四声声调，绝不带任何外语或英文口音。"
-          : ttsMode === "singAlong" || singing
-          ? "你是一位经验丰富的专业中文幼儿音乐老师。请用纯正标准的中国普通话、甜美亲切富有感染力的嗓音，带着优美轻快的儿歌旋律感与节奏感，清晰地领唱中文童谣，声调准确柔和，绝不带任何外语口音。"
-          : "请使用地道、标准、纯正的中国普通话女幼师声音，字正腔圆、温柔亲切，自然清晰地为小朋友朗读。"
-        : singing
-        ? "Warm, expressive, cheerful preschool music teacher singing rhythmically and playfully for young children."
+          ? "请用标准清晰的中国普通话女幼师声音，放慢语速、温柔自然地读出每个汉字和拼音声调，咬字清晰。"
+          : isSinging
+          ? `你是一位甜美温柔的幼儿园音乐老师，正在用真正的歌声轻声演唱经典中文童谣${zhSongHint}。请务必用歌唱的曲调和拉长的乐句唱出来，有明显的高低音旋律变化和轻快节拍，绝对不要用平淡的说话或朗读腔调！`
+          : "请用温柔亲切、标准纯正的中国普通话女幼师声音自然清晰地朗读，声调自然准确，不要有外语口音。"
+        : ttsMode === "phonicsSlow"
+        ? "Warm, gentle female preschool teacher pronouncing each English word slowly and clearly for young children."
+        : isSinging
+        ? `Sweet, joyful female kindergarten music teacher warmly singing the children's song${enSongHint} in a clear, steady melodic singing voice, gently holding musical notes and keeping a cheerful sing-along rhythm rather than speaking.`
         : "Warm, cheerful, expressive preschool teacher speaking clearly for young children.";
 
     const finalStyle =
@@ -111,7 +125,12 @@ app.post("/api/tts", async (req, res) => {
           : defaultStyle
         : style?.trim() || defaultStyle;
 
-    const cacheKey = `${detectedLang}::${ttsMode || (singing ? "sing" : "speak")}::${chosenVoice}::${finalStyle}::${cleanText}`;
+    const ttsInputText =
+      isSinging && detectedLang === "zh" && !cleanText.includes("♪")
+        ? `♪ ${cleanText.replace(/\n+/g, " ♪\n♪ ")} ♪`
+        : cleanText;
+
+    const cacheKey = `v4::${detectedLang}::${ttsMode || (singing ? "sing" : "speak")}::${chosenVoice}::${cleanSongTitle}::${finalStyle}::${cleanText}`;
     const cached = ttsServerCache.get(cacheKey);
     if (cached) {
       res.json({ audioBase64: cached, mimeType: "audio/wav" });
@@ -120,9 +139,9 @@ app.post("/api/tts", async (req, res) => {
 
     const client = getTtsClient();
 
-    // Use Voice Design model (gemini-3.8-flash-tts) first for singing/Mandarin persona, fallback to lite
+    // Use flagship expressive audio model for Chinese singing so it sings real melodic pitch contours instead of reading spoken tones
     const modelsToTry =
-      detectedLang === "zh" || singing
+      isSinging && detectedLang === "zh"
         ? ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
         : ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
 
@@ -139,7 +158,7 @@ app.post("/api/tts", async (req, res) => {
                 role: "user",
                 parts: [
                   {
-                    text: cleanText,
+                    text: ttsInputText,
                     speechMetadata: {
                       style: finalStyle,
                     },

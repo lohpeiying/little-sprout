@@ -9,10 +9,13 @@ let ttsPlaybackToken = 0;
 const ttsAudioCache = new Map<string, string>();
 let moveBeatInterval: number | null = null;
 
+const ttsInFlightCache = new Map<string, Promise<string>>();
+const TTS_PERSISTENT_CACHE_NAME = 'tts-audio-v4';
+
 async function readPersistentTtsCache(key: string): Promise<string | undefined> {
   if (typeof window === 'undefined' || !('caches' in window)) return undefined;
   try {
-    const cache = await window.caches.open('tts-audio-v1');
+    const cache = await window.caches.open(TTS_PERSISTENT_CACHE_NAME);
     const match = await cache.match(`https://tts-cache.local/${encodeURIComponent(key)}`);
     if (match) return await match.text();
   } catch {
@@ -24,7 +27,12 @@ async function readPersistentTtsCache(key: string): Promise<string | undefined> 
 async function writePersistentTtsCache(key: string, base64: string): Promise<void> {
   if (typeof window === 'undefined' || !('caches' in window)) return;
   try {
-    const cache = await window.caches.open('tts-audio-v1');
+    if (window.caches.delete) {
+      void window.caches.delete('tts-audio-v1');
+      void window.caches.delete('tts-audio-v2');
+      void window.caches.delete('tts-audio-v3');
+    }
+    const cache = await window.caches.open(TTS_PERSISTENT_CACHE_NAME);
     await cache.put(
       `https://tts-cache.local/${encodeURIComponent(key)}`,
       new Response(base64, { headers: { 'Content-Type': 'text/plain' } })
@@ -278,7 +286,8 @@ export function stopSoftBeatPulse() {
 export function startGentleMelodyBed(
   melody: MelodyNote[],
   bpm: number,
-  onBeat?: (step: number) => void
+  onBeat?: (step: number) => void,
+  volume = 0.022
 ) {
   stopGentleMelodyBed();
   if (globalMuted || melody.length === 0) return;
@@ -292,9 +301,9 @@ export function startGentleMelodyBed(
     const note = melody[idx % melody.length];
     const durMs = Math.max(200, note.beats * msPerBeat);
     if (note.freq > 0) {
-      playTone(note.freq, durMs * 0.9, 'sine', 0.036);
+      playTone(note.freq, durMs * 0.9, 'sine', volume);
       if (idx % 2 === 0) {
-        playTone(note.freq * 0.5, durMs * 1.3, 'triangle', 0.018);
+        playTone(note.freq * 0.5, durMs * 1.3, 'triangle', volume * 0.45);
       }
     }
     onBeat?.(idx);
@@ -324,12 +333,102 @@ export function stopTtsAudio() {
   }
 }
 
+async function resolveTtsAudioBase64(
+  text: string,
+  options?: {
+    lang?: 'en' | 'zh';
+    singing?: boolean;
+    ttsMode?: 'singAlong' | 'phonicsSlow' | 'standard';
+    songTitle?: string;
+    style?: string;
+    voiceName?: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
+    onLoadingChange?: (loading: boolean) => void;
+  }
+): Promise<string> {
+  const cleanText = text.trim();
+  const lang = options?.lang ?? (/[\u4e00-\u9fff]/.test(cleanText) && !/[a-zA-Z]{3,}/.test(cleanText) ? 'zh' : 'en');
+  const voice = options?.voiceName ?? (lang === 'zh' ? 'Zephyr' : 'Kore');
+  const resolvedMode = options?.ttsMode || (options?.singing ? 'singAlong' : 'standard');
+  const songTitle = options?.songTitle?.trim() || '';
+  const cacheKey = `v4::${lang}::${resolvedMode}::${voice}::${songTitle}::${options?.style || ''}::${cleanText}`;
+
+  let base64 = ttsAudioCache.get(cacheKey);
+  if (base64) return base64;
+
+  base64 = await readPersistentTtsCache(cacheKey);
+  if (base64) {
+    ttsAudioCache.set(cacheKey, base64);
+    return base64;
+  }
+
+  const existingPromise = ttsInFlightCache.get(cacheKey);
+  if (existingPromise) {
+    options?.onLoadingChange?.(true);
+    try {
+      return await existingPromise;
+    } finally {
+      options?.onLoadingChange?.(false);
+    }
+  }
+
+  options?.onLoadingChange?.(true);
+  const fetchPromise = (async () => {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: cleanText,
+        lang,
+        singing: Boolean(options?.singing),
+        ttsMode: resolvedMode,
+        songTitle: songTitle || undefined,
+        style: options?.style,
+        voiceName: voice,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.audioBase64) {
+      throw new Error(data.error || 'Could not generate warm singing voice.');
+    }
+    const audioStr = String(data.audioBase64);
+    ttsAudioCache.set(cacheKey, audioStr);
+    void writePersistentTtsCache(cacheKey, audioStr);
+    return audioStr;
+  })();
+
+  ttsInFlightCache.set(cacheKey, fetchPromise);
+  try {
+    return await fetchPromise;
+  } finally {
+    ttsInFlightCache.delete(cacheKey);
+    options?.onLoadingChange?.(false);
+  }
+}
+
+export function prefetchTtsAudio(
+  text: string,
+  options?: {
+    lang?: 'en' | 'zh';
+    singing?: boolean;
+    ttsMode?: 'singAlong' | 'phonicsSlow' | 'standard';
+    songTitle?: string;
+    style?: string;
+    voiceName?: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
+  }
+) {
+  if (!text.trim() || globalMuted) return;
+  void resolveTtsAudioBase64(text, options).catch(() => {
+    // Silent background warmup
+  });
+}
+
 export async function playTtsAudio(
   text: string,
   options?: {
     lang?: 'en' | 'zh';
     singing?: boolean;
     ttsMode?: 'singAlong' | 'phonicsSlow' | 'standard';
+    songTitle?: string;
     style?: string;
     voiceName?: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
     playbackRate?: number;
@@ -354,43 +453,9 @@ export async function playTtsAudio(
   }
 
   const token = ttsPlaybackToken;
-  const lang = options?.lang ?? (/[\u4e00-\u9fff]/.test(text) && !/[a-zA-Z]{3,}/.test(text) ? 'zh' : 'en');
-  const voice = options?.voiceName ?? (lang === 'zh' ? 'Zephyr' : 'Kore');
-  const resolvedMode = options?.ttsMode || (options?.singing ? 'singAlong' : 'standard');
-  const cacheKey = `${lang}::${resolvedMode}::${voice}::${options?.style || ''}::${text.trim()}`;
 
   try {
-    let base64 = ttsAudioCache.get(cacheKey);
-    if (!base64) {
-      base64 = await readPersistentTtsCache(cacheKey);
-      if (base64) {
-        ttsAudioCache.set(cacheKey, base64);
-      }
-    }
-    if (!base64) {
-      options?.onLoadingChange?.(true);
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text,
-          lang,
-          singing: Boolean(options?.singing),
-          ttsMode: resolvedMode,
-          style: options?.style,
-          voiceName: voice,
-        }),
-      });
-      const data = await res.json();
-      options?.onLoadingChange?.(false);
-
-      if (!res.ok || !data.audioBase64) {
-        throw new Error(data.error || 'Could not generate warm singing voice.');
-      }
-      base64 = String(data.audioBase64);
-      ttsAudioCache.set(cacheKey, base64);
-      void writePersistentTtsCache(cacheKey, base64);
-    }
+    const base64 = await resolveTtsAudioBase64(text, options);
 
     if (token !== ttsPlaybackToken || globalMuted) {
       return false;

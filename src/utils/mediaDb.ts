@@ -111,9 +111,42 @@ export const mediaDb = {
 
   saveStory: (item: ImaginedStoryItem) => putItem('stories', item),
   getStories: () => getAllItems<ImaginedStoryItem>('stories'),
+  deleteStory: (id: string) => deleteItem('stories', id),
 
   saveDiscovery: (item: PhotoDiscoveryItem) => putItem('discoveries', item),
   getDiscoveries: () => getAllItems<PhotoDiscoveryItem>('discoveries'),
+  deleteDiscovery: (id: string) => deleteItem('discoveries', id),
+
+  clearChildDiscoveries: async (childId: string): Promise<void> => {
+    const discoveries = await getAllItems<PhotoDiscoveryItem>('discoveries');
+    await Promise.all(
+      discoveries.filter((x) => x.childId === childId).map((x) => deleteItem('discoveries', x.id))
+    );
+  },
+
+  clearChildStoriesAndArt: async (childId: string): Promise<void> => {
+    const [artworks, stories] = await Promise.all([
+      getAllItems<ArtworkItem>('art'),
+      getAllItems<ImaginedStoryItem>('stories'),
+    ]);
+    await Promise.all([
+      ...artworks.filter((x) => x.childId === childId).map((x) => deleteItem('art', x.id)),
+      ...stories.filter((x) => x.childId === childId).map((x) => deleteItem('stories', x.id)),
+    ]);
+  },
+
+  clearAllExploreStoryArt: async (): Promise<void> => {
+    const [artworks, stories, discoveries] = await Promise.all([
+      getAllItems<ArtworkItem>('art'),
+      getAllItems<ImaginedStoryItem>('stories'),
+      getAllItems<PhotoDiscoveryItem>('discoveries'),
+    ]);
+    await Promise.all([
+      ...artworks.map((x) => deleteItem('art', x.id)),
+      ...stories.map((x) => deleteItem('stories', x.id)),
+      ...discoveries.map((x) => deleteItem('discoveries', x.id)),
+    ]);
+  },
 
   deleteChildMedia: async (childId: string): Promise<void> => {
     const [voices, exercises, artworks, stories, discoveries] = await Promise.all([

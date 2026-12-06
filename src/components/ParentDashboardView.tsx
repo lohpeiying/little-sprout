@@ -219,7 +219,7 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
           <div className="flex items-center justify-between">
             <h3 className="text-base font-semibold text-[#2B241D] flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#3D7A5A]" />
-              Screen Time Wellness (SG Guidelines)
+              Screen Time Wellness (Singapore Guidelines)
             </h3>
             <button
               type="button"
@@ -229,7 +229,13 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
               Reset Today
             </button>
           </div>
-          <p className="text-xs text-[#6E6155]">{tierInfo.singaporeNote}</p>
+          <p className="text-xs text-[#6E6155] leading-relaxed">{tierInfo.singaporeNote}</p>
+          {activeChild.age === 1 && (
+            <p className="text-xs text-[#2B5B41] bg-[#F4FAF6] border border-[#D4E9DB] rounded-xl px-3 py-2 leading-relaxed">
+              Under 18 months tip: Use <strong>Songs → 护眼听歌模式</strong> for screen-down
+              audio songs or parent-led off-screen play while keeping all Sprout activities ready for co-play.
+            </p>
+          )}
 
           <div className="pt-1">
             <div className="flex justify-between text-xs font-medium mb-1 tabular-nums">
@@ -249,13 +255,15 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
           </div>
 
           <div className="flex items-center justify-between pt-2">
-            <label className="text-xs font-medium text-[#5C5045]">Daily Session Limit:</label>
+            <label className="text-xs font-medium text-[#5C5045]">
+              Daily Session Limit (&lt;1 hr HPB):
+            </label>
             <select
-              value={activeChild.stats.dailyLimitMinutes}
+              value={Math.min(55, activeChild.stats.dailyLimitMinutes)}
               onChange={(e) => onUpdateDailyLimit(Number(e.target.value))}
               className="px-2.5 py-1.5 rounded-lg border border-[#DDD1BE] bg-[#FDF9F0] text-xs font-medium"
             >
-              {[1, 5, 10, 15, 20, 30, 45, 60].map((m) => (
+              {[1, 5, 10, 15, 20, 30, 45, 55].map((m) => (
                 <option key={m} value={m}>
                   {m} {m === 1 ? 'minute' : 'minutes'} / day
                 </option>
@@ -290,7 +298,7 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
                           : 'text-[#5C5045]'
                       }`}
                     >
-                      {min}m
+                      {min} minutes
                     </button>
                   ))}
                 </div>
@@ -598,7 +606,18 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {artworks.map((art) => (
-              <div key={art.id} className="p-3 rounded-xl bg-[#FDF9F0] border border-[#E8DFD1]">
+              <div key={art.id} className="relative p-3 rounded-xl bg-[#FDF9F0] border border-[#E8DFD1]">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await mediaDb.deleteArtwork(art.id);
+                    loadChildMedia();
+                  }}
+                  aria-label="Delete artwork"
+                  className="absolute top-3 right-3 p-1.5 rounded-lg bg-white border border-[#E8DFD1] text-[#7A6D61] hover:text-[#B91C1C] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
                 <img src={art.dataUrl} alt={art.title} className="w-full h-32 object-contain bg-white rounded-lg mb-2" />
                 <p className="text-sm font-semibold text-[#2B241D]">{art.title}</p>
                 <p className="text-[11px] text-[#6E6155] tabular-nums">
@@ -608,13 +627,37 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
             ))}
             {stories.map((st) => (
               <div key={st.id} className="p-3.5 rounded-xl bg-[#FDF9F0] border border-[#E8DFD1]">
-                <p className="text-[11px] font-semibold text-[#92400E]">Imagined Story</p>
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-[11px] font-semibold text-[#92400E]">Imagined Story</p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await mediaDb.deleteStory(st.id);
+                      loadChildMedia();
+                    }}
+                    aria-label="Delete story"
+                    className="p-1 text-[#7A6D61] hover:text-[#B91C1C] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
                 <p className="text-sm font-bold text-[#2B241D] mt-0.5">{st.title}</p>
                 <p className="text-xs text-[#5C5045] mt-1">{st.parentNote}</p>
               </div>
             ))}
             {discoveries.map((disc) => (
-              <div key={disc.id} className="p-3 rounded-xl bg-[#FDF9F0] border border-[#E8DFD1]">
+              <div key={disc.id} className="relative p-3 rounded-xl bg-[#FDF9F0] border border-[#E8DFD1]">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await mediaDb.deleteDiscovery(disc.id);
+                    loadChildMedia();
+                  }}
+                  aria-label="Delete photo discovery"
+                  className="absolute top-3 right-3 p-1.5 rounded-lg bg-white border border-[#E8DFD1] text-[#7A6D61] hover:text-[#B91C1C] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
                 <img src={disc.imageDataUrl} alt={disc.englishWord} className="w-full h-24 object-cover rounded-lg mb-2" />
                 <p className="text-sm font-semibold text-[#2B241D]">
                   {disc.englishWord} · {disc.chineseWord}

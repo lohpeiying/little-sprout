@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AgeTierId,
   AvatarConfig,
@@ -20,9 +20,12 @@ import { StoryAndArtStudioView } from './components/StoryAndArtStudioView';
 import { ParentDashboardView } from './components/ParentDashboardView';
 import { AvatarCustomizerModal, ProfileModalSavePayload } from './components/AvatarCustomizerModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { IntroLandingPage } from './components/IntroLandingPage';
+import { ProfileSetupPage } from './components/ProfileSetupPage';
 import {
   Clock,
   Coffee,
+  Home,
   Lock,
   Pause,
   Play,
@@ -35,8 +38,33 @@ import {
 } from 'lucide-react';
 
 const STORAGE_KEY = 'little-sprout-children-v1';
+const CLEAN_RECORDS_MIGRATION_KEY = 'little-sprout-clean-records-v1';
 const GAME_LANG_STORAGE_KEY = 'little-sprout-games-lang';
 const BREAK_INTERVAL_STORAGE_KEY = 'little-sprout-break-interval-v1';
+const MAX_HPB_DAILY_MINUTES = 55;
+
+function resetPetToBlank(pet: PetState, accentColor: string): PetState {
+  const petMeta = PET_CATALOG[pet.petId] || PET_CATALOG.mochi;
+  return {
+    petId: petMeta.petId,
+    name: petMeta.name,
+    species: petMeta.species,
+    hunger: 85,
+    hydration: 85,
+    happiness: 90,
+    energy: 85,
+    cleanliness: 90,
+    lastFedMeal: 'Not fed yet',
+    scheduleCompleted: [],
+    outfit: 'none',
+    outfitColor: accentColor || '#E07A5F',
+    hat: 'none',
+    environment: 'meadow',
+    decorations: [],
+    nextMealDueAt: Date.now() + 5 * 60 * 1000,
+    feedingIntervalMin: 5,
+  };
+}
 
 function normalizeChildProfile(c: ChildProfile): ChildProfile {
   const intervalMin = c.pet?.feedingIntervalMin || 5;
@@ -44,7 +72,7 @@ function normalizeChildProfile(c: ChildProfile): ChildProfile {
     ...c,
     pet: {
       ...c.pet,
-      outfit: c.pet?.outfit || 'sweater',
+      outfit: c.pet?.outfit || 'none',
       outfitColor: c.pet?.outfitColor || '#E07A5F',
       hat: c.pet?.hat || 'none',
       environment: c.pet?.environment || 'meadow',
@@ -57,6 +85,7 @@ function normalizeChildProfile(c: ChildProfile): ChildProfile {
     },
     stats: {
       ...c.stats,
+      dailyLimitMinutes: Math.min(MAX_HPB_DAILY_MINUTES, Math.max(1, c.stats?.dailyLimitMinutes || 15)),
       highScores: {
         ...c.stats.highScores,
         math: c.stats.highScores.math || { '1-2': 0, '3-4': 0, '5-6': 0 },
@@ -90,13 +119,39 @@ function pickRandomParentGate(excludePrompt?: string) {
 }
 
 export default function App() {
+  const shouldClearMediaOnceRef = useRef(false);
+
   const [children, setChildren] = useState<ChildProfile[]>(() => {
     try {
+      const needsCleanReset = !localStorage.getItem(CLEAN_RECORDS_MIGRATION_KEY);
+      if (needsCleanReset) {
+        shouldClearMediaOnceRef.current = true;
+        localStorage.setItem(CLEAN_RECORDS_MIGRATION_KEY, 'done');
+      }
+
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map(normalizeChildProfile);
+          const normalized = parsed.map(normalizeChildProfile);
+          if (!needsCleanReset) return normalized;
+
+          return normalized.map((c) => {
+            const freshStarter = INITIAL_CHILDREN.find((starter) => starter.id === c.id);
+            if (freshStarter) return freshStarter;
+            return {
+              ...c,
+              pet: resetPetToBlank(c.pet, c.avatar.shirtColor),
+              stats: {
+                ...c.stats,
+                activityCounts: {
+                  ...c.stats.activityCounts,
+                  art: 0,
+                  explore: 0,
+                },
+              },
+            };
+          });
         }
       }
     } catch {
@@ -105,7 +160,15 @@ export default function App() {
     return INITIAL_CHILDREN;
   });
 
+  useEffect(() => {
+    if (shouldClearMediaOnceRef.current) {
+      shouldClearMediaOnceRef.current = false;
+      mediaDb.clearAllExploreStoryArt().catch(() => {});
+    }
+  }, []);
+
   const [activeChildId, setActiveChildId] = useState<string>(() => children[0]?.id || 'child-mia');
+  const [entryStage, setEntryStage] = useState<'intro' | 'profileSetup' | 'app'>('intro');
   const [section, setSection] = useState<MainSection>('learn');
   const [muted, setMuted] = useState<boolean>(isGlobalMuted());
   const [profileModalMode, setProfileModalMode] = useState<'edit' | 'create' | null>(null);
@@ -178,9 +241,9 @@ export default function App() {
     }
   }, [breakIntervalMin]);
 
-  // Real-time screen-time countdown + Session Break Timer (pauses in Parent Insights or once time is up)
+  // Real-time screen-time countdown + Session Break Timer (pauses on intro/profile setup, in Parent Insights, or once time is up)
   useEffect(() => {
-    if (section === 'parent' || isTimeUp) return;
+    if (entryStage !== 'app' || section === 'parent' || isTimeUp) return;
     const interval = window.setInterval(() => {
       setChildren((prev) =>
         prev.map((c) => {
@@ -212,7 +275,7 @@ export default function App() {
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [activeChild.id, section, isTimeUp, breakPaused, showBreakReminder, breakIntervalMin]);
+  }, [entryStage, activeChild.id, section, isTimeUp, breakPaused, showBreakReminder, breakIntervalMin]);
 
   const toggleMute = () => {
     const next = !muted;
@@ -328,7 +391,7 @@ export default function App() {
         happiness: 90,
         energy: 85,
         cleanliness: 90,
-        lastFedMeal: 'Morning Breakfast',
+        lastFedMeal: 'Not fed yet',
         scheduleCompleted: [],
         outfit: 'none',
         outfitColor: avatar.shirtColor,
@@ -382,22 +445,44 @@ export default function App() {
     mediaDb.deleteChildMedia(childId).catch(() => {});
   };
 
+  const hasReachedHpbCap =
+    activeChild.stats.dailyLimitMinutes >= MAX_HPB_DAILY_MINUTES ||
+    activeChild.stats.screenSecondsToday >= MAX_HPB_DAILY_MINUTES * 60;
+
   const handleParentUnlockExtraTime = (e: React.FormEvent) => {
     e.preventDefault();
-    if (parentAnswer.trim() !== parentGate.answer) {
+    if (hasReachedHpbCap) {
+      setParentGateError(
+        `Daily ${MAX_HPB_DAILY_MINUTES}-minute Singapore HPB limit reached (under 1 hour/day).`
+      );
+      return;
+    }
+    const trimmed = parentAnswer.trim();
+    const numericMatch =
+      trimmed !== '' &&
+      Number.isFinite(Number(trimmed)) &&
+      Number(trimmed) === Number(parentGate.answer);
+    if (!numericMatch) {
       setParentGateError(`Not quite — try solving ${parentGate.prompt} again.`);
       return;
     }
     setParentGateError('');
     setParentAnswer('');
     setParentGate((prev) => pickRandomParentGate(prev.prompt));
-    updateActiveChild((c) => ({
-      ...c,
-      stats: {
-        ...c.stats,
-        dailyLimitMinutes: c.stats.dailyLimitMinutes + 5,
-      },
-    }));
+    updateActiveChild((c) => {
+      const minLimitForFiveExtra = Math.ceil((c.stats.screenSecondsToday + 300) / 60);
+      const nextLimit = Math.min(
+        MAX_HPB_DAILY_MINUTES,
+        Math.max(c.stats.dailyLimitMinutes + 5, minLimitForFiveExtra)
+      );
+      return {
+        ...c,
+        stats: {
+          ...c.stats,
+          dailyLimitMinutes: nextLimit,
+        },
+      };
+    });
   };
 
   const formatClock = (secs: number) => {
@@ -409,20 +494,63 @@ export default function App() {
   const navLinks: { id: MainSection; label: string }[] = [
     { id: 'learn', label: 'Words & Math' },
     { id: 'songs', label: 'Songs' },
-    { id: 'stretch', label: 'Move' },
-    { id: 'explore', label: 'Explore' },
-    { id: 'pets', label: 'Pets' },
-    { id: 'studio', label: 'Create' },
+    { id: 'stretch', label: 'Dance & Stretch' },
+    { id: 'explore', label: 'Explore around you' },
+    { id: 'pets', label: 'Play with your pet' },
+    { id: 'studio', label: 'Create your own story' },
   ];
 
   // Allow Stretch Break & Parent Insights even when screen time limit is reached
   const showTimeLockOverlay = isTimeUp && section !== 'parent' && section !== 'stretch';
 
+  if (entryStage === 'intro') {
+    return (
+      <>
+        <IntroLandingPage
+          existingChildren={children}
+          activeChild={activeChild}
+          onStartCreateProfile={() => setEntryStage('profileSetup')}
+          onSelectChildAndPlay={(childId) => {
+            setActiveChildId(childId);
+            setSection('learn');
+            setEntryStage('app');
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  if (entryStage === 'profileSetup') {
+    return (
+      <>
+        <ProfileSetupPage
+          existingChildren={children}
+          initialLang={gameLang}
+          onBackToIntro={() => setEntryStage('intro')}
+          onCreateProfileAndStart={(payload, preferredLang) => {
+            setGameLang(preferredLang);
+            handleCreateChild(payload);
+            setSection('learn');
+            setEntryStage('app');
+          }}
+          onSelectExistingChild={(childId, preferredLang) => {
+            setGameLang(preferredLang);
+            setActiveChildId(childId);
+            setSection('learn');
+            setEntryStage('app');
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#FDF9F0] text-[#2B241D] flex flex-col">
       {/* 3-Zone Top Bar */}
       <header className="border-b border-[#E8DFD1] bg-[#FDF9F0]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-8">
           <button
             type="button"
             onClick={() => setSection('learn')}
@@ -431,7 +559,7 @@ export default function App() {
             Little Sprout
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#5C5045]">
+          <nav className="hidden md:flex items-center gap-3.5 lg:gap-6 text-xs lg:text-sm font-medium text-[#5C5045]">
             {navLinks.map((link) => (
               <button
                 key={link.id}
@@ -504,6 +632,15 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setEntryStage('intro')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border border-[#DDD1BE] bg-white hover:bg-[#F7F1E5] text-xs font-medium text-[#2B241D] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5 text-[#3D7A5A]" />
+              Introduction
+            </button>
+
+            <button
+              type="button"
               onClick={() => setProfileModalMode('edit')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border border-[#DDD1BE] bg-white hover:bg-[#F7F1E5] text-xs font-medium text-[#2B241D] whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -513,11 +650,11 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setProfileModalMode('create')}
+              onClick={() => setEntryStage('profileSetup')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border border-[#3D7A5A] bg-[#3D7A5A] hover:bg-[#316348] text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              Add Child
+              New Profile
             </button>
           </div>
 
@@ -611,38 +748,49 @@ export default function App() {
               </button>
             </div>
 
-            <form onSubmit={handleParentUnlockExtraTime} className="pt-5 mt-5 border-t border-[#EFE6D7] space-y-2.5">
-              <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-[#7A6D61]">
-                <span>Parent Check to Grant +5 Extra Minutes: What is {parentGate.prompt}?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setParentGate((prev) => pickRandomParentGate(prev.prompt));
-                    setParentAnswer('');
-                    setParentGateError('');
-                  }}
-                  className="text-[#3D7A5A] underline cursor-pointer"
-                >
-                  New question
-                </button>
+            {hasReachedHpbCap ? (
+              <div className="pt-5 mt-5 border-t border-[#EFE6D7] space-y-1.5">
+                <p className="text-xs font-semibold text-[#9A3412]">
+                  Daily {MAX_HPB_DAILY_MINUTES}-minute Singapore HPB limit reached (strictly under 1 hour/day).
+                </p>
+                <p className="text-xs text-[#6E6155]">
+                  No more extensions today — enjoy off-screen stretch play, wooden blocks, or storybooks!
+                </p>
               </div>
-              <div className="flex justify-center gap-2">
-                <input
-                  type="number"
-                  value={parentAnswer}
-                  onChange={(e) => setParentAnswer(e.target.value)}
-                  placeholder="Answer"
-                  className="w-28 px-3 py-2 rounded-xl border border-[#DDD1BE] bg-[#FDF9F0] text-sm text-center font-mono"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#2B241D] text-white text-xs font-semibold cursor-pointer"
-                >
-                  Unlock +5m
-                </button>
-              </div>
-              {parentGateError && <p className="text-xs text-[#B91C1C]">{parentGateError}</p>}
-            </form>
+            ) : (
+              <form onSubmit={handleParentUnlockExtraTime} className="pt-5 mt-5 border-t border-[#EFE6D7] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-[#7A6D61]">
+                  <span>Parent Check to Grant +5 Extra Minutes (max {MAX_HPB_DAILY_MINUTES} minutes/day): What is {parentGate.prompt}?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setParentGate((prev) => pickRandomParentGate(prev.prompt));
+                      setParentAnswer('');
+                      setParentGateError('');
+                    }}
+                    className="text-[#3D7A5A] underline cursor-pointer"
+                  >
+                    New question
+                  </button>
+                </div>
+                <div className="flex justify-center gap-2">
+                  <input
+                    type="number"
+                    value={parentAnswer}
+                    onChange={(e) => setParentAnswer(e.target.value)}
+                    placeholder="Answer"
+                    className="w-28 px-3 py-2 rounded-xl border border-[#DDD1BE] bg-[#FDF9F0] text-sm text-center font-mono"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-[#2B241D] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Unlock +5 Minutes
+                  </button>
+                </div>
+                {parentGateError && <p className="text-xs text-[#B91C1C]">{parentGateError}</p>}
+              </form>
+            )}
           </div>
         ) : (
           <>
@@ -755,7 +903,10 @@ export default function App() {
                 onUpdateDailyLimit={(minutes) => {
                   updateActiveChild((c) => ({
                     ...c,
-                    stats: { ...c.stats, dailyLimitMinutes: minutes },
+                    stats: {
+                      ...c.stats,
+                      dailyLimitMinutes: Math.min(MAX_HPB_DAILY_MINUTES, Math.max(1, minutes)),
+                    },
                   }));
                 }}
                 onResetScreenTimer={() => {

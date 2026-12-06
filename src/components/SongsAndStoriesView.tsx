@@ -7,6 +7,7 @@ import {
   playTimedMelody,
   playTone,
   playTtsAudio,
+  prefetchTtsAudio,
   startGentleMelodyBed,
   startSoftBeatPulse,
   stopGentleMelodyBed,
@@ -18,6 +19,7 @@ import {
 import { mediaDb } from '../utils/mediaDb';
 import {
   BookOpen,
+  Headphones,
   Loader2,
   Mic,
   Moon,
@@ -205,11 +207,12 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 }) => {
   const [selectedTier, setSelectedTier] = useState<AgeTierId>(activeChild.ageTier);
   const [songLang, setSongLang] = useState<'en' | 'zh' | 'both'>('both');
+  const [perSongLang, setPerSongLang] = useState<Record<string, 'en' | 'zh' | 'both'>>({});
 
   // Song playback state (interactive karaoke & interactive teacher sing-along)
   const [playingSongId, setPlayingSongId] = useState<string | null>(null);
-  const [songPlayMode, setSongPlayMode] = useState<'karaoke' | 'teacher' | null>(null);
-  const [teacherEchoMode, setTeacherEchoMode] = useState<boolean>(true);
+  const [songPlayMode, setSongPlayMode] = useState<'karaoke' | 'teacher' | 'listenFull' | null>(null);
+  const [teacherEchoMode, setTeacherEchoMode] = useState<boolean>(false);
   const [teacherPhase, setTeacherPhase] = useState<'listening' | 'yourTurn' | null>(null);
   const [activeLyricIdx, setActiveLyricIdx] = useState<number>(-1);
   const [activeBeatPulse, setActiveBeatPulse] = useState(0);
@@ -229,8 +232,9 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       STORIES_AND_FABLES[0].id
   );
   const [isReading, setIsReading] = useState(false);
+  const [rhymeListenFull, setRhymeListenFull] = useState(false);
   const [rhymeMode, setRhymeMode] = useState<'karaoke' | 'singAlong' | 'teacher'>('karaoke');
-  const [rhymeEchoMode, setRhymeEchoMode] = useState<boolean>(true);
+  const [rhymeEchoMode, setRhymeEchoMode] = useState<boolean>(false);
   const [rhymeSingPhase, setRhymeSingPhase] = useState<'listening' | 'yourTurn' | 'slowPinyin' | null>(null);
   const [activeLineIdx, setActiveLineIdx] = useState<number>(-1);
   const [activeWordIdx, setActiveWordIdx] = useState<number>(-1);
@@ -238,7 +242,12 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 
   // Record Child Singing Studio state
   const [isRecordingSong, setIsRecordingSong] = useState(false);
-  const [singingTitle, setSingingTitle] = useState<string>('The ABC Alphabet Song');
+  const [singingTitle, setSingingTitle] = useState<string>(
+    PHONICS_SONGS.find((s) => s.ageTier === activeChild.ageTier)?.title || PHONICS_SONGS[0].title
+  );
+  const [studioLang, setStudioLang] = useState<'en' | 'zh' | 'both'>('both');
+  const [studioPlayMode, setStudioPlayMode] = useState<'fullSong' | 'musicOnly' | null>(null);
+  const [studioActiveLineIdx, setStudioActiveLineIdx] = useState<number>(-1);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [savedSongs, setSavedSongs] = useState<VoiceRecordingItem[]>([]);
   const [micError, setMicError] = useState('');
@@ -336,9 +345,12 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     setActiveLyricIdx(-1);
     setActiveNoteFreq(null);
     setIsReading(false);
+    setRhymeListenFull(false);
     setRhymeSingPhase(null);
     setActiveLineIdx(-1);
     setActiveWordIdx(-1);
+    setStudioPlayMode(null);
+    setStudioActiveLineIdx(-1);
     setVoiceLoading(false);
   };
 
@@ -385,15 +397,22 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     langChoice: 'en' | 'zh' | 'both',
     singing: boolean,
     token: number,
-    onUnitProgress?: (unit: 'en' | 'zh', ratio: number) => void
+    onUnitProgress?: (unit: 'en' | 'zh', ratio: number) => void,
+    playbackRate?: number,
+    enSongTitle?: string,
+    zhSongTitle?: string
   ): Promise<boolean> => {
     const cleanEn = enText.replace(/-/g, ' ');
+    const ttsMode = singing ? 'singAlong' : 'standard';
     if (langChoice === 'en' || langChoice === 'both') {
       if (playbackTokenRef.current !== token) return false;
       const ok = await playTtsAudio(cleanEn, {
         lang: 'en',
         singing,
+        ttsMode,
+        songTitle: singing ? enSongTitle : undefined,
         voiceName: 'Kore',
+        playbackRate,
         awaitEnded: true,
         onLoadingChange: setVoiceLoading,
         onProgress: (r) => onUnitProgress?.('en', r),
@@ -407,7 +426,10 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       const ok = await playTtsAudio(zhText, {
         lang: 'zh',
         singing,
+        ttsMode,
+        songTitle: singing ? zhSongTitle || enSongTitle : undefined,
         voiceName: 'Zephyr',
+        playbackRate,
         awaitEnded: true,
         onLoadingChange: setVoiceLoading,
         onProgress: (r) => onUnitProgress?.('zh', r),
@@ -419,74 +441,244 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     return true;
   };
 
-  // Mode B for Songs: Interactive Teacher Sing-Along (line-by-line native EN/ZH + Echo Turn + Beat Tap)
-  const startTeacherSongFromLine = async (song: PhonicsSong, startIdx = 0) => {
+  // Continuous full-verse Teacher Singing (one cohesive musical voice/key across all lines)
+  const playContinuousVerseSingAlong = async (
+    lines: { en: string; zh: string; beats?: number }[],
+    startIdx: number,
+    langChoice: 'en' | 'zh' | 'both',
+    enSongTitle: string,
+    zhSongTitle: string,
+    token: number,
+    playbackRate: number,
+    onLineProgress: (lineIdx: number, unit: 'en' | 'zh', lineRatio: number) => void
+  ): Promise<boolean> => {
+    const slice = lines.slice(startIdx);
+    if (slice.length === 0) return true;
+
+    const weights = slice.map((l) => Math.max(2, l.beats || 6));
+    const totalWeight = weights.reduce((s, w) => s + w, 0);
+    const getOffsetAndRatio = (ratio: number) => {
+      const target = Math.min(totalWeight - 0.001, Math.max(0, ratio * totalWeight));
+      let acc = 0;
+      for (let idx = 0; idx < weights.length; idx++) {
+        const w = weights[idx];
+        if (target < acc + w || idx === weights.length - 1) {
+          return { offset: idx, lineRatio: Math.min(1, Math.max(0, (target - acc) / w)) };
+        }
+        acc += w;
+      }
+      return { offset: 0, lineRatio: 0 };
+    };
+
+    const enFull = slice.map((l) => l.en.replace(/-/g, ' ')).join('\n');
+    const zhFull = slice.map((l) => l.zh).join('\n');
+
+    if (langChoice === 'both') {
+      prefetchTtsAudio(zhFull, {
+        lang: 'zh',
+        singing: true,
+        ttsMode: 'singAlong',
+        songTitle: zhSongTitle || enSongTitle,
+        voiceName: 'Zephyr',
+      });
+    }
+
+    if (langChoice === 'en' || langChoice === 'both') {
+      if (playbackTokenRef.current !== token) return false;
+      const ok = await playTtsAudio(enFull, {
+        lang: 'en',
+        singing: true,
+        ttsMode: 'singAlong',
+        songTitle: enSongTitle,
+        voiceName: 'Kore',
+        playbackRate,
+        awaitEnded: true,
+        onLoadingChange: setVoiceLoading,
+        onProgress: (ratio) => {
+          if (playbackTokenRef.current !== token) return;
+          const { offset, lineRatio } = getOffsetAndRatio(ratio);
+          onLineProgress(startIdx + offset, 'en', lineRatio);
+        },
+        onError: setVoiceError,
+      });
+      if (!ok || playbackTokenRef.current !== token) return false;
+    }
+
+    if (langChoice === 'zh' || langChoice === 'both') {
+      if (playbackTokenRef.current !== token) return false;
+      const ok = await playTtsAudio(zhFull, {
+        lang: 'zh',
+        singing: true,
+        ttsMode: 'singAlong',
+        songTitle: zhSongTitle || enSongTitle,
+        voiceName: 'Zephyr',
+        playbackRate,
+        awaitEnded: true,
+        onLoadingChange: setVoiceLoading,
+        onProgress: (ratio) => {
+          if (playbackTokenRef.current !== token) return;
+          const { offset, lineRatio } = getOffsetAndRatio(ratio);
+          onLineProgress(startIdx + offset, 'zh', lineRatio);
+        },
+        onError: setVoiceError,
+      });
+      if (!ok || playbackTokenRef.current !== token) return false;
+    }
+
+    return true;
+  };
+
+  // Mode B for Songs: Interactive Teacher Sing-Along (Continuous full song OR line-by-line Echo Turn)
+  const startTeacherSongFromLine = async (
+    song: PhonicsSong,
+    startIdx = 0,
+    langOverride?: 'en' | 'zh' | 'both',
+    forceFull = false
+  ) => {
     stopAllPlayback();
     const token = ++playbackTokenRef.current;
+    const effectiveLang = langOverride ?? perSongLang[song.id] ?? songLang;
+    const beatBpm = Math.max(60, Math.round(song.bpm * (tempoSlow ? 0.78 : 1)));
+    const speechRate = tempoSlow ? 0.86 : 1;
+
     setVoiceError('');
     setPlayingSongId(song.id);
-    setSongPlayMode('teacher');
+    setSongPlayMode(forceFull ? 'listenFull' : 'teacher');
     setSingingTitle(song.title);
 
-    startSoftBeatPulse(song.bpm, (step) => {
-      if (playbackTokenRef.current === token) {
-        setActiveBeatPulse(step);
-      }
-    });
+    startGentleMelodyBed(
+      song.melody,
+      beatBpm,
+      (step) => {
+        if (playbackTokenRef.current === token) {
+          setActiveBeatPulse(step);
+          const freq = song.melody[step % song.melody.length]?.freq || 0;
+          setActiveNoteFreq(freq > 0 ? freq : null);
+        }
+      },
+      0.02
+    );
 
-    let i = startIdx;
-    while (i < song.lyrics.length) {
-      if (playbackTokenRef.current !== token) return;
-      const line = song.lyrics[i];
-      setActiveLyricIdx(i);
+    if (forceFull || !teacherEchoModeRef.current) {
+      setActiveLyricIdx(startIdx);
       setTeacherPhase('listening');
-
-      const ok = await playBilingualLineCleanly(line.en, line.zh, songLang, true, token);
+      const ok = await playContinuousVerseSingAlong(
+        song.lyrics,
+        startIdx,
+        effectiveLang,
+        song.title,
+        song.chineseTitle,
+        token,
+        speechRate,
+        (lineIdx) => setActiveLyricIdx(lineIdx)
+      );
       if (!ok || playbackTokenRef.current !== token) {
-        stopSoftBeatPulse();
+        stopGentleMelodyBed();
         setPlayingSongId(null);
         setSongPlayMode(null);
         setTeacherPhase(null);
+        setActiveNoteFreq(null);
         return;
       }
-
-      if (teacherEchoModeRef.current && playbackTokenRef.current === token) {
-        setTeacherPhase('yourTurn');
-        const action = await new Promise<'next' | 'repeat'>((resolve) => {
-          echoTurnResolveRef.current = resolve;
-          window.setTimeout(() => {
-            if (echoTurnResolveRef.current === resolve) {
-              echoTurnResolveRef.current = null;
-              resolve('next');
-            }
-          }, 3200);
-        });
-        if (playbackTokenRef.current !== token) return;
-        if (action === 'repeat') {
-          continue;
+    } else {
+      const prefetchSongLine = (idx: number) => {
+        const nextLine = song.lyrics[idx];
+        if (!nextLine) return;
+        if (effectiveLang === 'en' || effectiveLang === 'both') {
+          prefetchTtsAudio(nextLine.en.replace(/-/g, ' '), {
+            lang: 'en',
+            singing: true,
+            ttsMode: 'singAlong',
+            songTitle: song.title,
+            voiceName: 'Kore',
+          });
         }
-      }
+        if (effectiveLang === 'zh' || effectiveLang === 'both') {
+          prefetchTtsAudio(nextLine.zh, {
+            lang: 'zh',
+            singing: true,
+            ttsMode: 'singAlong',
+            songTitle: song.chineseTitle,
+            voiceName: 'Zephyr',
+          });
+        }
+      };
 
-      i += 1;
+      let i = startIdx;
+      while (i < song.lyrics.length) {
+        if (playbackTokenRef.current !== token) return;
+        const line = song.lyrics[i];
+        setActiveLyricIdx(i);
+        setTeacherPhase('listening');
+        prefetchSongLine(i + 1);
+
+        const ok = await playBilingualLineCleanly(
+          line.en,
+          line.zh,
+          effectiveLang,
+          true,
+          token,
+          undefined,
+          speechRate,
+          song.title,
+          song.chineseTitle
+        );
+        if (!ok || playbackTokenRef.current !== token) {
+          stopGentleMelodyBed();
+          setPlayingSongId(null);
+          setSongPlayMode(null);
+          setTeacherPhase(null);
+          setActiveNoteFreq(null);
+          return;
+        }
+
+        if (teacherEchoModeRef.current && playbackTokenRef.current === token) {
+          setTeacherPhase('yourTurn');
+          const action = await new Promise<'next' | 'repeat'>((resolve) => {
+            echoTurnResolveRef.current = resolve;
+            window.setTimeout(() => {
+              if (echoTurnResolveRef.current === resolve) {
+                echoTurnResolveRef.current = null;
+                resolve('next');
+              }
+            }, 3200);
+          });
+          if (playbackTokenRef.current !== token) return;
+          if (action === 'repeat') {
+            continue;
+          }
+        }
+
+        i += 1;
+      }
     }
 
     if (playbackTokenRef.current === token) {
-      stopSoftBeatPulse();
+      stopGentleMelodyBed();
       playSuccessChime();
       setPlayingSongId(null);
       setSongPlayMode(null);
       setTeacherPhase(null);
       setActiveLyricIdx(-1);
+      setActiveNoteFreq(null);
       onAwardStars(2);
     }
   };
 
-  const toggleSongTeacherGuide = (song: PhonicsSong) => {
-    if (playingSongId === song.id && songPlayMode === 'teacher') {
+  const toggleSongTeacherGuide = (song: PhonicsSong, langOverride?: 'en' | 'zh' | 'both') => {
+    if (playingSongId === song.id && songPlayMode === 'teacher' && !langOverride) {
       stopAllPlayback();
       return;
     }
-    startTeacherSongFromLine(song, 0);
+    startTeacherSongFromLine(song, 0, langOverride, false);
+  };
+
+  const toggleSongFullPreview = (song: PhonicsSong) => {
+    if (playingSongId === song.id && songPlayMode === 'listenFull') {
+      stopAllPlayback();
+      return;
+    }
+    startTeacherSongFromLine(song, 0, undefined, true);
   };
 
   const handleAdvanceEchoTurn = () => {
@@ -514,12 +706,24 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
   const speakSingleLineWarmly = async (
     enText: string,
     zhText: string,
-    langChoice: 'en' | 'zh' | 'both'
+    langChoice: 'en' | 'zh' | 'both',
+    enSongTitle?: string,
+    zhSongTitle?: string
   ) => {
     stopAllPlayback();
     const token = ++playbackTokenRef.current;
     setVoiceError('');
-    await playBilingualLineCleanly(enText, zhText, langChoice, true, token);
+    await playBilingualLineCleanly(
+      enText,
+      zhText,
+      langChoice,
+      true,
+      token,
+      undefined,
+      undefined,
+      enSongTitle,
+      zhSongTitle
+    );
   };
 
   const getZhPinyinPairs = (zh: string, pinyin: string) => {
@@ -551,89 +755,178 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     });
   };
 
-  const startChineseSingAlongFromLine = async (
+  const speakSingleEnWord = async (word: string) => {
+    const cleanWord = word.replace(/[^a-zA-Z0-9'-]/g, '');
+    if (!cleanWord) return;
+    if (rhymeAutoTimerRef.current !== null) {
+      window.clearTimeout(rhymeAutoTimerRef.current);
+      rhymeAutoTimerRef.current = null;
+    }
+    setVoiceError('');
+    await playTtsAudio(cleanWord, {
+      lang: 'en',
+      singing: false,
+      ttsMode: 'phonicsSlow',
+      voiceName: 'Kore',
+      onLoadingChange: setVoiceLoading,
+      onError: setVoiceError,
+    });
+  };
+
+  const startRhymeSingAlongFromLine = async (
     story: typeof currentStory,
-    startIdx = 0
+    startIdx = 0,
+    langOverride?: 'en' | 'zh' | 'both',
+    forceFull = false
   ) => {
     stopAllPlayback();
     const token = ++playbackTokenRef.current;
-    if (storyLang === 'en') {
-      setStoryLang('both');
-    }
+    const effectiveLang = langOverride ?? storyLang;
+    const speechRate = tempoSlow ? 0.86 : 1;
     setVoiceError('');
     setIsReading(true);
+    setRhymeListenFull(forceFull);
     setActiveLineIdx(startIdx);
     setActiveWordIdx(0);
 
     const melodyNotes = story.melody || PHONICS_SONGS[0].melody;
     const melodyBpm = Math.max(60, Math.round((story.bpm || 104) * (tempoSlow ? 0.72 : 1)));
-    startGentleMelodyBed(melodyNotes, melodyBpm, (step) => {
-      if (playbackTokenRef.current === token) {
-        setActiveBeatPulse(step);
-        const freq = melodyNotes[step % melodyNotes.length]?.freq || 0;
-        setActiveNoteFreq(freq > 0 ? freq : null);
-      }
-    });
+    startGentleMelodyBed(
+      melodyNotes,
+      melodyBpm,
+      (step) => {
+        if (playbackTokenRef.current === token) {
+          setActiveBeatPulse(step);
+          const freq = melodyNotes[step % melodyNotes.length]?.freq || 0;
+          setActiveNoteFreq(freq > 0 ? freq : null);
+        }
+      },
+      0.02
+    );
 
-    let lIdx = startIdx;
-    while (lIdx < story.lines.length) {
-      if (playbackTokenRef.current !== token) return;
-      const line = story.lines[lIdx];
-      setActiveLineIdx(lIdx);
-      setActiveWordIdx(0);
+    if (forceFull || !rhymeEchoModeRef.current) {
       setRhymeSingPhase('listening');
-
-      const zhUnits = (line.zh.match(/[\u4e00-\u9fff]/g) || Array.from(line.zh)).length;
-      const ok = await playTtsAudio(line.zh, {
-        lang: 'zh',
-        singing: true,
-        ttsMode: 'singAlong',
-        voiceName: 'Zephyr',
-        awaitEnded: true,
-        onLoadingChange: setVoiceLoading,
-        onProgress: (ratio) => {
-          if (playbackTokenRef.current === token) {
-            setActiveWordIdx(Math.min(zhUnits - 1, Math.max(0, Math.floor(ratio * zhUnits))));
+      const ok = await playContinuousVerseSingAlong(
+        story.lines,
+        startIdx,
+        effectiveLang,
+        story.title,
+        story.chineseTitle,
+        token,
+        speechRate,
+        (lineIdx, unit, lineRatio) => {
+          setActiveLineIdx(lineIdx);
+          const targetLine = story.lines[lineIdx];
+          if (!targetLine) return;
+          if (unit === 'en') {
+            const enUnits = targetLine.en.split(' ').length;
+            setActiveWordIdx(Math.min(enUnits - 1, Math.max(0, Math.floor(lineRatio * enUnits))));
+          } else {
+            const zhUnits = (targetLine.zh.match(/[\u4e00-\u9fff]/g) || Array.from(targetLine.zh)).length;
+            setActiveWordIdx(Math.min(zhUnits - 1, Math.max(0, Math.floor(lineRatio * zhUnits))));
           }
-        },
-        onError: setVoiceError,
-      });
+        }
+      );
 
       if (!ok || playbackTokenRef.current !== token) {
         stopGentleMelodyBed();
         setIsReading(false);
+        setRhymeListenFull(false);
         setRhymeSingPhase(null);
+        setActiveNoteFreq(null);
         return;
       }
-
-      if (rhymeEchoModeRef.current && playbackTokenRef.current === token) {
-        setRhymeSingPhase('yourTurn');
-        const action = await new Promise<'next' | 'repeat'>((resolve) => {
-          rhymeEchoResolveRef.current = resolve;
-          rhymeAutoTimerRef.current = window.setTimeout(() => {
-            rhymeAutoTimerRef.current = null;
-            if (rhymeEchoResolveRef.current === resolve) {
-              rhymeEchoResolveRef.current = null;
-              resolve('next');
-            }
-          }, 3800);
-        });
+    } else {
+      let lIdx = startIdx;
+      while (lIdx < story.lines.length) {
         if (playbackTokenRef.current !== token) return;
-        if (action === 'repeat') {
-          continue;
-        }
-      }
+        const line = story.lines[lIdx];
+        setActiveLineIdx(lIdx);
+        setActiveWordIdx(0);
+        setRhymeSingPhase('listening');
 
-      lIdx += 1;
+        const nextRhymeLine = story.lines[lIdx + 1];
+        if (nextRhymeLine) {
+          if (effectiveLang === 'en' || effectiveLang === 'both') {
+            prefetchTtsAudio(nextRhymeLine.en.replace(/-/g, ' '), {
+              lang: 'en',
+              singing: true,
+              ttsMode: 'singAlong',
+              songTitle: story.title,
+              voiceName: 'Kore',
+            });
+          }
+          if (effectiveLang === 'zh' || effectiveLang === 'both') {
+            prefetchTtsAudio(nextRhymeLine.zh, {
+              lang: 'zh',
+              singing: true,
+              ttsMode: 'singAlong',
+              songTitle: story.chineseTitle,
+              voiceName: 'Zephyr',
+            });
+          }
+        }
+
+        const enUnits = line.en.split(' ').length;
+        const zhUnits = (line.zh.match(/[\u4e00-\u9fff]/g) || Array.from(line.zh)).length;
+        const ok = await playBilingualLineCleanly(
+          line.en,
+          line.zh,
+          effectiveLang,
+          true,
+          token,
+          (unit, ratio) => {
+            if (playbackTokenRef.current !== token) return;
+            if (unit === 'en') {
+              setActiveWordIdx(Math.min(enUnits - 1, Math.max(0, Math.floor(ratio * enUnits))));
+            } else {
+              setActiveWordIdx(Math.min(zhUnits - 1, Math.max(0, Math.floor(ratio * zhUnits))));
+            }
+          },
+          speechRate,
+          story.title,
+          story.chineseTitle
+        );
+
+        if (!ok || playbackTokenRef.current !== token) {
+          stopGentleMelodyBed();
+          setIsReading(false);
+          setRhymeSingPhase(null);
+          setActiveNoteFreq(null);
+          return;
+        }
+
+        if (rhymeEchoModeRef.current && playbackTokenRef.current === token) {
+          setRhymeSingPhase('yourTurn');
+          const action = await new Promise<'next' | 'repeat'>((resolve) => {
+            rhymeEchoResolveRef.current = resolve;
+            rhymeAutoTimerRef.current = window.setTimeout(() => {
+              rhymeAutoTimerRef.current = null;
+              if (rhymeEchoResolveRef.current === resolve) {
+                rhymeEchoResolveRef.current = null;
+                resolve('next');
+              }
+            }, 3800);
+          });
+          if (playbackTokenRef.current !== token) return;
+          if (action === 'repeat') {
+            continue;
+          }
+        }
+
+        lIdx += 1;
+      }
     }
 
     if (playbackTokenRef.current === token) {
       stopGentleMelodyBed();
       playSuccessChime();
       setIsReading(false);
+      setRhymeListenFull(false);
       setRhymeSingPhase(null);
       setActiveLineIdx(-1);
       setActiveWordIdx(-1);
+      setActiveNoteFreq(null);
       onAwardStars(2);
     }
   };
@@ -663,11 +956,11 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       rhymeEchoResolveRef.current = null;
       resolve('repeat');
     } else if (isReading && rhymeMode === 'singAlong' && activeLineIdx >= 0) {
-      startChineseSingAlongFromLine(currentStory, activeLineIdx);
+      startRhymeSingAlongFromLine(currentStory, activeLineIdx);
     }
   };
 
-  const handleRhymeSlowPinyin = async () => {
+  const handleRhymeSlowPractice = async () => {
     if (activeLineIdx < 0 || !currentStory.lines[activeLineIdx]) return;
     const lineIdx = activeLineIdx;
     const line = currentStory.lines[lineIdx];
@@ -677,7 +970,6 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       rhymeAutoTimerRef.current = null;
     }
     if (!inEchoWait) {
-      // Cancel continuous listening loop cleanly before speaking Slow Pinyin
       playbackTokenRef.current += 1;
     }
     const token = playbackTokenRef.current;
@@ -686,21 +978,42 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     setActiveLineIdx(lineIdx);
     setRhymeSingPhase('slowPinyin');
     setVoiceError('');
+
+    const enUnits = line.en.split(' ').length;
     const zhUnits = (line.zh.match(/[\u4e00-\u9fff]/g) || Array.from(line.zh)).length;
-    await playTtsAudio(line.zh, {
-      lang: 'zh',
-      singing: false,
-      ttsMode: 'phonicsSlow',
-      voiceName: 'Zephyr',
-      awaitEnded: true,
-      onLoadingChange: setVoiceLoading,
-      onProgress: (ratio) => {
-        if (playbackTokenRef.current === token) {
-          setActiveWordIdx(Math.min(zhUnits - 1, Math.max(0, Math.floor(ratio * zhUnits))));
-        }
-      },
-      onError: setVoiceError,
-    });
+
+    if (storyLang === 'en' || storyLang === 'both') {
+      await playTtsAudio(line.en.replace(/-/g, ' '), {
+        lang: 'en',
+        singing: false,
+        ttsMode: 'phonicsSlow',
+        voiceName: 'Kore',
+        awaitEnded: true,
+        onLoadingChange: setVoiceLoading,
+        onProgress: (ratio) => {
+          if (playbackTokenRef.current === token) {
+            setActiveWordIdx(Math.min(enUnits - 1, Math.max(0, Math.floor(ratio * enUnits))));
+          }
+        },
+        onError: setVoiceError,
+      });
+    }
+    if (playbackTokenRef.current === token && (storyLang === 'zh' || storyLang === 'both')) {
+      await playTtsAudio(line.zh, {
+        lang: 'zh',
+        singing: false,
+        ttsMode: 'phonicsSlow',
+        voiceName: 'Zephyr',
+        awaitEnded: true,
+        onLoadingChange: setVoiceLoading,
+        onProgress: (ratio) => {
+          if (playbackTokenRef.current === token) {
+            setActiveWordIdx(Math.min(zhUnits - 1, Math.max(0, Math.floor(ratio * zhUnits))));
+          }
+        },
+        onError: setVoiceError,
+      });
+    }
     if (playbackTokenRef.current === token) {
       if (inEchoWait) {
         setRhymeSingPhase('yourTurn');
@@ -718,7 +1031,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     }
   };
 
-  // Nursery Rhymes & Fables playback (Karaoke Interactive, Chinese Sing-Along Phonics, OR Bilingual Teacher Voice)
+  // Nursery Rhymes & Fables playback (Karaoke Interactive, EN/ZH Teacher Sing-Along, OR Teacher Read-Along)
   const handleToggleStoryPlayback = async () => {
     if (isReading) {
       stopAllPlayback();
@@ -726,7 +1039,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     }
 
     if (rhymeMode === 'singAlong') {
-      await startChineseSingAlongFromLine(currentStory, 0);
+      await startRhymeSingAlongFromLine(currentStory, 0);
       return;
     }
 
@@ -773,14 +1086,8 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       return;
     }
 
-    // Teacher Storyteller & Rhyme Voice: line-by-line with separate native EN & ZH voices
-    const isRhyme = currentStory.kind === 'rhyme';
-    if (isRhyme && currentStory.bpm) {
-      startSoftBeatPulse(currentStory.bpm, (step) => {
-        if (playbackTokenRef.current === token) setActiveBeatPulse(step);
-      });
-    }
-
+    // Teacher Read-Along: clear storytelling / reading with native EN & ZH voices
+    const speechRate = tempoSlow ? 0.86 : 1;
     for (let lIdx = 0; lIdx < currentStory.lines.length; lIdx++) {
       if (playbackTokenRef.current !== token) return;
       const line = currentStory.lines[lIdx];
@@ -793,7 +1100,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         line.en,
         line.zh,
         storyLang,
-        isRhyme,
+        false,
         token,
         (unit, ratio) => {
           if (unit === 'en' && storyLang !== 'zh') {
@@ -801,26 +1108,31 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
           } else if (unit === 'zh' && storyLang === 'zh') {
             setActiveWordIdx(Math.min(zhUnits - 1, Math.max(0, Math.floor(ratio * zhUnits))));
           }
-        }
+        },
+        speechRate
       );
 
       if (!ok || playbackTokenRef.current !== token) {
         stopSoftBeatPulse();
+        stopGentleMelodyBed();
         setIsReading(false);
+        setActiveNoteFreq(null);
         return;
       }
     }
 
     if (playbackTokenRef.current === token) {
       stopSoftBeatPulse();
+      stopGentleMelodyBed();
       setIsReading(false);
       setActiveLineIdx(-1);
       setActiveWordIdx(-1);
+      setActiveNoteFreq(null);
       onAwardStars(2);
     }
   };
 
-  const speakFocusChip = async (focusWord: string) => {
+  const speakFocusChip = async (focusWord: string, langOverride?: 'en' | 'zh' | 'both') => {
     stopAllPlayback();
     const token = ++playbackTokenRef.current;
     setVoiceError('');
@@ -831,7 +1143,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         ? enRaw.replace(/-/g, '')
         : enRaw.replace(/-/g, ' ');
     if (enMatch && zhMatch) {
-      await playBilingualLineCleanly(enMatch, zhMatch, songLang, false, token);
+      await playBilingualLineCleanly(enMatch, zhMatch, langOverride ?? songLang, false, token);
     } else if (zhMatch) {
       await playTtsAudio(zhMatch, { lang: 'zh', singing: false, voiceName: 'Zephyr', onError: setVoiceError });
     } else if (enMatch) {
@@ -839,8 +1151,126 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     }
   };
 
+  // Studio Listen-First Track Resolver & Full Song Preview
+  const matchedStudioSong = PHONICS_SONGS.find((s) => s.title === singingTitle);
+  const matchedStudioStory = STORIES_AND_FABLES.find((st) => st.title === singingTitle);
+  const selectedStudioTrack = matchedStudioSong
+    ? {
+        title: matchedStudioSong.title,
+        chineseTitle: matchedStudioSong.chineseTitle,
+        bpm: matchedStudioSong.bpm,
+        melody: matchedStudioSong.melody,
+        lines: matchedStudioSong.lyrics.map((l) => ({
+          en: l.en,
+          zh: l.zh,
+          pinyin: l.pinyin || '',
+          beats: l.beats,
+        })),
+      }
+    : matchedStudioStory
+    ? {
+        title: matchedStudioStory.title,
+        chineseTitle: matchedStudioStory.chineseTitle,
+        bpm: matchedStudioStory.bpm || 104,
+        melody: matchedStudioStory.melody || PHONICS_SONGS[0].melody,
+        lines: matchedStudioStory.lines.map((l) => ({
+          en: l.en,
+          zh: l.zh,
+          pinyin: l.pinyin,
+          beats: l.beats || 6,
+        })),
+      }
+    : {
+        title: PHONICS_SONGS[0].title,
+        chineseTitle: PHONICS_SONGS[0].chineseTitle,
+        bpm: PHONICS_SONGS[0].bpm,
+        melody: PHONICS_SONGS[0].melody,
+        lines: PHONICS_SONGS[0].lyrics.map((l) => ({
+          en: l.en,
+          zh: l.zh,
+          pinyin: l.pinyin || '',
+          beats: l.beats,
+        })),
+      };
+
+  const toggleStudioFullSongPreview = async () => {
+    if (studioPlayMode === 'fullSong') {
+      stopAllPlayback();
+      return;
+    }
+    stopAllPlayback();
+    const token = ++playbackTokenRef.current;
+    const beatBpm = Math.max(60, Math.round(selectedStudioTrack.bpm * (tempoSlow ? 0.78 : 1)));
+    const speechRate = tempoSlow ? 0.86 : 1;
+
+    setVoiceError('');
+    setStudioPlayMode('fullSong');
+    setStudioActiveLineIdx(0);
+
+    startGentleMelodyBed(
+      selectedStudioTrack.melody,
+      beatBpm,
+      (step) => {
+        if (playbackTokenRef.current === token) {
+          const freq = selectedStudioTrack.melody[step % selectedStudioTrack.melody.length]?.freq || 0;
+          setActiveNoteFreq(freq > 0 ? freq : null);
+        }
+      },
+      0.02
+    );
+
+    const ok = await playContinuousVerseSingAlong(
+      selectedStudioTrack.lines,
+      0,
+      studioLang,
+      selectedStudioTrack.title,
+      selectedStudioTrack.chineseTitle,
+      token,
+      speechRate,
+      (lineIdx) => setStudioActiveLineIdx(lineIdx)
+    );
+
+    if (playbackTokenRef.current === token) {
+      stopGentleMelodyBed();
+      setStudioPlayMode(null);
+      setStudioActiveLineIdx(-1);
+      setActiveNoteFreq(null);
+      if (ok) playSuccessChime();
+    }
+  };
+
+  const toggleStudioMusicPreview = () => {
+    if (studioPlayMode === 'musicOnly') {
+      stopAllPlayback();
+      return;
+    }
+    stopAllPlayback();
+    setVoiceError('');
+    setStudioPlayMode('musicOnly');
+    setStudioActiveLineIdx(0);
+    const playBpm = Math.max(60, Math.round(selectedStudioTrack.bpm * (tempoSlow ? 0.72 : 1)));
+    const lineBeats = selectedStudioTrack.lines.map((l) => ({ beats: l.beats || 6 }));
+    playTimedMelody(selectedStudioTrack.melody, playBpm, {
+      loop: false,
+      withBeat: true,
+      withHarmony: true,
+      volume: 0.14,
+      onNote: (noteIdx, elapsedBeats) => {
+        const freq = selectedStudioTrack.melody[noteIdx]?.freq || 0;
+        setActiveNoteFreq(freq > 0 ? freq : null);
+        setStudioActiveLineIdx(getLyricIndexForBeats(lineBeats, elapsedBeats));
+      },
+      onComplete: () => {
+        setStudioPlayMode(null);
+        setStudioActiveLineIdx(-1);
+        setActiveNoteFreq(null);
+      },
+    });
+  };
+
   // Record Child Singing Functions
   const startSingingRecording = async () => {
+    stopAllPlayback();
     setMicError('');
     setSingSavedNotice('');
     setRecordedBlob(null);
@@ -972,7 +1402,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                 [
                   { id: 'en', label: 'English' },
                   { id: 'zh', label: '中文版' },
-                  { id: 'both', label: 'EN + 中文' },
+                  { id: 'both', label: 'English + 中文' },
                 ] as const
               ).map((langOpt) => (
                 <button
@@ -981,6 +1411,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                   onClick={() => {
                     stopAllPlayback();
                     setSongLang(langOpt.id);
+                    setPerSongLang({});
                   }}
                   className={`px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold cursor-pointer ${
                     songLang === langOpt.id
@@ -1073,7 +1504,16 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
           {songs.map((song) => {
             const isKaraoke = playingSongId === song.id && songPlayMode === 'karaoke';
             const isTeacher = playingSongId === song.id && songPlayMode === 'teacher';
-            const isActiveSong = isKaraoke || isTeacher;
+            const isListenFull = playingSongId === song.id && songPlayMode === 'listenFull';
+            const isActiveSong = isKaraoke || isTeacher || isListenFull;
+            const effectiveLang = perSongLang[song.id] ?? songLang;
+
+            const selectSongTeacherTab = (nextLang: 'en' | 'zh' | 'both') => {
+              setPerSongLang((prev) => ({ ...prev, [song.id]: nextLang }));
+              if (isTeacher || isListenFull) {
+                startTeacherSongFromLine(song, Math.max(0, activeLyricIdx), nextLang, isListenFull);
+              }
+            };
 
             return (
               <div key={song.id} className="bg-[#FDF9F0] border border-[#E8DFD1] rounded-2xl p-4 sm:p-5">
@@ -1088,7 +1528,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                         <button
                           key={fw}
                           type="button"
-                          onClick={() => speakFocusChip(fw)}
+                          onClick={() => speakFocusChip(fw, effectiveLang)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#E5D9C5] hover:border-[#3D7A5A] text-xs font-medium text-[#2B241D] cursor-pointer"
                         >
                           <Volume2 className="w-3 h-3 text-[#3D7A5A]" />
@@ -1099,6 +1539,58 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {/* Per-song EN / Chinese Teacher Sing-Along Toggle Tabs */}
+                    <div
+                      role="tablist"
+                      aria-label={`Teacher sing-along language for ${song.title}`}
+                      className="flex items-center gap-1 bg-white border border-[#E5D9C5] p-1 rounded-xl"
+                    >
+                      {(
+                        [
+                          { id: 'en', label: 'English Teacher' },
+                          { id: 'zh', label: '中文老师' },
+                          { id: 'both', label: 'English + 中文' },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={effectiveLang === tab.id}
+                          onClick={() => selectSongTeacherTab(tab.id)}
+                          className={`px-2.5 py-1.5 min-h-[32px] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            effectiveLang === tab.id
+                              ? tab.id === 'zh'
+                                ? 'bg-[#C9654B] text-white'
+                                : 'bg-[#3D7A5A] text-white'
+                              : 'text-[#5C5045] hover:bg-[#F7F1E5]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleSongFullPreview(song)}
+                      title="Listen to the uninterrupted full song before singing"
+                      className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isListenFull
+                          ? 'bg-[#2B241D] border-[#2B241D] text-white'
+                          : 'bg-white border-[#D6C5AD] hover:border-[#3D7A5A] text-[#2B241D]'
+                      }`}
+                    >
+                      {isListenFull && voiceLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : isListenFull ? (
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                      ) : (
+                        <Headphones className="w-4 h-4 text-[#3D7A5A]" />
+                      )}
+                      {isListenFull ? 'Stop Full Song' : 'Listen Full Song'}
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => toggleSongKaraoke(song)}
@@ -1118,6 +1610,8 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                       className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         isTeacher
                           ? 'bg-[#2B241D] text-white'
+                          : effectiveLang === 'zh'
+                          ? 'bg-[#C9654B] hover:bg-[#B25239] text-white'
                           : 'bg-[#3D7A5A] hover:bg-[#316348] text-white'
                       }`}
                     >
@@ -1128,7 +1622,11 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                       )}
                       {isTeacher
                         ? 'Stop Teacher'
-                        : `Teacher Sing-Along (${songLang === 'zh' ? '中文' : songLang === 'en' ? 'EN' : 'EN/中文'})`}
+                        : effectiveLang === 'zh'
+                        ? 'Chinese Teacher Sing-Along'
+                        : effectiveLang === 'en'
+                        ? 'English Teacher Sing-Along'
+                        : 'Teacher Sing-Along (English / 中文)'}
                     </button>
 
                     <button
@@ -1209,7 +1707,13 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                           if (isTeacher) {
                             startTeacherSongFromLine(song, i);
                           } else {
-                            speakSingleLineWarmly(line.en, line.zh, songLang);
+                            speakSingleLineWarmly(
+                              line.en,
+                              line.zh,
+                              effectiveLang,
+                              song.title,
+                              song.chineseTitle
+                            );
                           }
                         }}
                         className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
@@ -1218,12 +1722,12 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                             : 'bg-white border-[#EAE1D2] hover:border-[#3D7A5A]'
                         }`}
                       >
-                        {songLang !== 'zh' && (
+                        {effectiveLang !== 'zh' && (
                           <p className="text-sm font-semibold text-[#2B241D]">{line.en}</p>
                         )}
-                        {songLang !== 'en' && (
+                        {effectiveLang !== 'en' && (
                           <>
-                            <p className={`text-sm font-semibold text-[#3D7A5A] ${songLang === 'both' ? 'mt-1' : ''}`}>
+                            <p className={`text-sm font-semibold text-[#3D7A5A] ${effectiveLang === 'both' ? 'mt-1' : ''}`}>
                               {line.zh}
                             </p>
                             {line.pinyin && (
@@ -1241,7 +1745,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         </div>
 
         {/* Record Child Singing Studio */}
-        <div className="mt-5 bg-[#FAF4E8] border border-[#E8DFD1] rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="mt-5 bg-[#FAF4E8] border border-[#E8DFD1] rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-semibold text-[#2B241D] flex items-center gap-2">
@@ -1249,18 +1753,21 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                 Record {activeChild.name} Singing!
               </h3>
               <p className="text-xs text-[#6E6155] mt-0.5">
-                Sing along in English or Chinese and save keepsake clips for Mommy & Daddy.
+                Step 1: Listen to the full song first with live lyrics · Step 2: Record {activeChild.name} singing along!
               </p>
             </div>
 
             <select
-              value={singingTitle}
-              onChange={(e) => setSingingTitle(e.target.value)}
+              value={selectedStudioTrack.title}
+              onChange={(e) => {
+                if (studioPlayMode) stopAllPlayback();
+                setSingingTitle(e.target.value);
+              }}
               className="px-3 py-2 rounded-xl border border-[#DDD1BE] bg-white text-xs font-semibold text-[#2B241D]"
             >
               {PHONICS_SONGS.map((s) => (
                 <option key={s.id} value={s.title}>
-                  {s.title}
+                  {s.title} · {s.chineseTitle}
                 </option>
               ))}
               {STORIES_AND_FABLES.map((st) => (
@@ -1269,6 +1776,121 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                 </option>
               ))}
             </select>
+          </div>
+
+          {/* Step 1: Listen Full Version Before Singing */}
+          <div className="bg-white border border-[#E5D9C5] rounded-xl p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-[#2B241D]">
+                  1. Listen First:
+                </span>
+                <div className="flex items-center gap-1 bg-[#F7F1E5] p-1 rounded-lg">
+                  {(
+                    [
+                      { id: 'en', label: 'English' },
+                      { id: 'zh', label: '中文' },
+                      { id: 'both', label: 'English + 中文' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        if (studioPlayMode) stopAllPlayback();
+                        setStudioLang(opt.id);
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                        studioLang === opt.id
+                          ? 'bg-[#2B241D] text-white'
+                          : 'text-[#5C5045]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleStudioFullSongPreview}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    studioPlayMode === 'fullSong'
+                      ? 'bg-[#2B241D] text-white'
+                      : 'bg-[#3D7A5A] hover:bg-[#316348] text-white'
+                  }`}
+                >
+                  {studioPlayMode === 'fullSong' && voiceLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : studioPlayMode === 'fullSong' ? (
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Headphones className="w-3.5 h-3.5" />
+                  )}
+                  {studioPlayMode === 'fullSong' ? 'Stop Full Song' : 'Listen Full Song First'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleStudioMusicPreview}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[38px] rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    studioPlayMode === 'musicOnly'
+                      ? 'bg-[#2B241D] border-[#2B241D] text-white'
+                      : 'bg-[#FDF9F0] border-[#DDD1BE] hover:border-[#E07A5F] text-[#2B241D]'
+                  }`}
+                >
+                  {studioPlayMode === 'musicOnly' ? (
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Music className="w-3.5 h-3.5 text-[#E07A5F]" />
+                  )}
+                  {studioPlayMode === 'musicOnly' ? 'Stop Music' : 'Full Music Only'}
+                </button>
+              </div>
+            </div>
+
+            {/* Synchronized Full Song Lyrics for Listening & Reading While Recording */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+              {selectedStudioTrack.lines.map((line, idx) => {
+                const isActive = studioPlayMode !== null && studioActiveLineIdx === idx;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() =>
+                      speakSingleLineWarmly(
+                        line.en,
+                        line.zh,
+                        studioLang,
+                        selectedStudioTrack.title,
+                        selectedStudioTrack.chineseTitle
+                      )
+                    }
+                    className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#FFF7E0] border-[#E07A5F] ring-2 ring-[#E07A5F]/20'
+                        : 'bg-[#FDF9F0] border-[#EAE1D2] hover:border-[#3D7A5A]'
+                    }`}
+                  >
+                    {studioLang !== 'zh' && (
+                      <p className="text-xs font-semibold text-[#2B241D]">{line.en}</p>
+                    )}
+                    {studioLang !== 'en' && (
+                      <>
+                        <p className={`text-xs font-semibold text-[#3D7A5A] ${studioLang === 'both' ? 'mt-0.5' : ''}`}>
+                          {line.zh}
+                        </p>
+                        {line.pinyin && (
+                          <p className="text-[10px] text-[#7A6D61] mt-0.5">{line.pinyin}</p>
+                        )}
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
@@ -1289,7 +1911,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                   className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] text-white text-xs font-semibold cursor-pointer"
                 >
                   <Mic className="w-4 h-4" />
-                  Record Singing
+                  2. Record Singing
                 </button>
               ) : (
                 <button
@@ -1379,10 +2001,10 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
           <div>
             <h2 className="text-xl font-semibold text-[#2B241D] flex items-center gap-2">
               <BookOpen className="w-5 h-5 text-[#3D7A5A]" />
-              Nursery Rhymes & Fables · By Age Level (EN & 中文)
+              Nursery Rhymes & Fables · By Age Level (English & 中文)
             </h2>
             <p className="text-xs text-[#6E6155] mt-0.5">
-              Choose an age level for tailored rhymes & fables. Try Sing-Along (中文老师) for melodic Mandarin phonics & Pinyin tone practice!
+              Choose an age level for tailored rhymes & fables. Switch between English, 中文, or English + 中文 for English & Mandarin Teacher Sing-Along or Story Read-Along!
             </p>
           </div>
 
@@ -1398,9 +2020,6 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                   if (first) {
                     setSelectedStoryId(first.id);
                     setRhymeMode(first.kind === 'rhyme' ? 'singAlong' : 'teacher');
-                    if (first.kind === 'rhyme' && storyLang === 'en') {
-                      setStoryLang('both');
-                    }
                   }
                 }}
                 className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -1425,9 +2044,6 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                 setRhymeMode((prev) =>
                   st.kind === 'rhyme' ? (prev === 'teacher' ? 'singAlong' : prev) : 'teacher'
                 );
-                if (st.kind === 'rhyme' && storyLang === 'en') {
-                  setStoryLang('both');
-                }
                 setSingingTitle(st.title);
               }}
               className={`px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -1502,13 +2118,12 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                       onClick={() => {
                         stopAllPlayback();
                         setRhymeMode('singAlong');
-                        if (storyLang === 'en') setStoryLang('both');
                       }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                         rhymeMode === 'singAlong' ? 'bg-[#C9654B] text-white' : 'text-[#5C5045]'
                       }`}
                     >
-                      Sing-Along (中文老师)
+                      Teacher Sing-Along
                     </button>
                     <button
                       type="button"
@@ -1520,16 +2135,16 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                         rhymeMode === 'teacher' ? 'bg-[#3D7A5A] text-white' : 'text-[#5C5045]'
                       }`}
                     >
-                      Teacher Voice
+                      Teacher Read
                     </button>
                   </div>
 
                   <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-[#E8DFD1]">
                     {(
                       [
-                        { id: 'en', label: 'EN' },
+                        { id: 'en', label: 'English' },
                         { id: 'zh', label: '中文' },
-                        { id: 'both', label: 'EN+中文' },
+                        { id: 'both', label: 'English + 中文' },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1552,7 +2167,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setRhymeEchoMode((v) => !v)}
-                      title="Toggle line-by-line echo pauses so children can sing back with Pinyin guidance"
+                      title="Toggle line-by-line echo pauses so children can sing back"
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                         rhymeEchoMode
                           ? 'bg-[#EAF4EE] border-[#3D7A5A] text-[#2B5B41]'
@@ -1566,6 +2181,34 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {currentStory.kind === 'rhyme' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isReading && rhymeListenFull) {
+                          stopAllPlayback();
+                        } else {
+                          startRhymeSingAlongFromLine(currentStory, 0, undefined, true);
+                        }
+                      }}
+                      title="Listen to the complete uninterrupted song version first"
+                      className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isReading && rhymeListenFull
+                          ? 'bg-[#2B241D] border-[#2B241D] text-white'
+                          : 'bg-white border-[#D6C5AD] hover:border-[#3D7A5A] text-[#2B241D]'
+                      }`}
+                    >
+                      {isReading && rhymeListenFull && voiceLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : isReading && rhymeListenFull ? (
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                      ) : (
+                        <Headphones className="w-4 h-4 text-[#3D7A5A]" />
+                      )}
+                      {isReading && rhymeListenFull ? 'Stop Full Song' : 'Listen Full Song'}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleToggleStoryPlayback}
@@ -1575,23 +2218,27 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                         : 'bg-[#3D7A5A] hover:bg-[#316348]'
                     }`}
                   >
-                    {isReading && (rhymeMode === 'teacher' || rhymeMode === 'singAlong') && voiceLoading ? (
+                    {isReading && !rhymeListenFull && (rhymeMode === 'teacher' || rhymeMode === 'singAlong') && voiceLoading ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <Volume2 className="w-4 h-4" />
                     )}
-                    {isReading
+                    {isReading && !rhymeListenFull
                       ? 'Stop'
                       : rhymeMode === 'karaoke'
                       ? 'Play Music Track'
                       : rhymeMode === 'singAlong'
-                      ? 'Start 中文 Sing-Along'
-                      : `Teacher Read (${storyLang === 'zh' ? '中文' : storyLang === 'en' ? 'EN' : 'EN+中文'})`}
+                      ? storyLang === 'en'
+                        ? 'Start English Sing-Along'
+                        : storyLang === 'zh'
+                        ? 'Start 中文 Sing-Along'
+                        : 'Start English + 中文 Sing-Along'
+                      : `Teacher Read (${storyLang === 'zh' ? '中文' : storyLang === 'en' ? 'English' : 'English + 中文'})`}
                   </button>
                 </div>
               </div>
 
-              {/* Interactive Chinese Teacher Phonics & Sing-Along Control Bar */}
+              {/* Interactive English / 中文 Teacher Sing-Along Control Bar */}
               {rhymeMode === 'singAlong' && (
                 <div
                   className={`mb-4 rounded-xl px-4 py-3 border flex flex-wrap items-center justify-between gap-3 ${
@@ -1605,25 +2252,33 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                   <p className="text-xs font-bold flex items-center gap-2">
                     <Sparkles className="w-4 h-4 shrink-0" />
                     {!isReading
-                      ? '中文老师领唱 · Tap "Start 中文 Sing-Along" for melodic teacher singing, or tap any character tile below to practice Mandarin tones!'
+                      ? storyLang === 'en'
+                        ? 'English Teacher Sing-Along · Tap "Start English Sing-Along" to sing the full rhyme, or tap any word below!'
+                        : storyLang === 'zh'
+                        ? '中文老师领唱 · Tap "Start 中文 Sing-Along" to sing in Mandarin, or tap any character tile below!'
+                        : 'English + 中文 Sing-Along · Teacher sings full English & Mandarin verses! Tap any word or character to practice.'
                       : rhymeSingPhase === 'yourTurn'
-                      ? `宝宝跟唱 · Your Turn, ${activeChild.name}! Sing along or tap any Chinese character to hear its tone.`
+                      ? `Your Turn, ${activeChild.name}! Sing along or tap any word/character to hear it slowly.`
                       : rhymeSingPhase === 'slowPinyin'
-                      ? '慢速拼读 · Listening closely to every Chinese tone and Pinyin syllable...'
+                      ? storyLang === 'en'
+                        ? 'Slow Phonics · Listening closely to each English word...'
+                        : '慢速拼读 · Listening closely to every Chinese tone and Pinyin syllable...'
                       : voiceLoading
-                      ? '中文老师准备下一句 · Teacher is tuning the melody...'
-                      : '中文老师领唱 · Listen & sing along with gentle melody!'}
+                      ? 'Teacher is tuning up the singing voice...'
+                      : storyLang === 'en'
+                      ? 'English Teacher Singing · Listen & sing along with gentle melody!'
+                      : '中文老师演唱中 · Listen & sing along with gentle melody!'}
                   </p>
 
                   {isReading && activeLineIdx >= 0 && (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={handleRhymeSlowPinyin}
+                        onClick={handleRhymeSlowPractice}
                         disabled={voiceLoading && rhymeSingPhase === 'slowPinyin'}
                         className="px-3 py-1.5 rounded-lg bg-white border border-[#93C5FD] text-xs font-semibold text-[#1D4ED8] hover:bg-[#EFF6FF] cursor-pointer disabled:opacity-60"
                       >
-                        慢速拼读 · Slow Pinyin
+                        {storyLang === 'en' ? 'Slow Phonics' : storyLang === 'zh' ? '慢速拼读 · Slow Pinyin' : 'Slow Phonics / 慢速拼读'}
                       </button>
                       <button
                         type="button"
@@ -1657,9 +2312,15 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                       key={lIdx}
                       onClick={() => {
                         if (rhymeMode === 'singAlong') {
-                          startChineseSingAlongFromLine(currentStory, lIdx);
+                          startRhymeSingAlongFromLine(currentStory, lIdx);
                         } else {
-                          speakSingleLineWarmly(line.en, line.zh, storyLang);
+                          speakSingleLineWarmly(
+                            line.en,
+                            line.zh,
+                            storyLang,
+                            currentStory.title,
+                            currentStory.chineseTitle
+                          );
                         }
                       }}
                       className={`p-3 rounded-xl border transition-colors cursor-pointer ${
@@ -1669,10 +2330,30 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                       }`}
                     >
                       {storyLang !== 'zh' && (
-                        <p className="text-base sm:text-lg font-medium leading-relaxed text-[#2B241D]">
+                        <div className="text-base sm:text-lg font-medium leading-relaxed text-[#2B241D] flex flex-wrap items-center gap-y-1">
                           {enWords.map((word, wIdx) => {
                             const highlight =
                               isLineActive && activeWordIdx === wIdx;
+                            if (rhymeMode === 'singAlong') {
+                              return (
+                                <button
+                                  key={wIdx}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    speakSingleEnWord(word);
+                                  }}
+                                  title={`Tap to hear "${word}" slowly`}
+                                  className={`inline-block mr-1 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer ${
+                                    highlight
+                                      ? 'bg-[#FDE68A] text-[#2B241D] font-bold'
+                                      : 'hover:bg-[#FFF3CD]'
+                                  }`}
+                                >
+                                  {word}
+                                </button>
+                              );
+                            }
                             return (
                               <span
                                 key={wIdx}
@@ -1684,7 +2365,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                               </span>
                             );
                           })}
-                        </p>
+                        </div>
                       )}
                       {storyLang !== 'en' && (
                         rhymeMode === 'singAlong' ? (
@@ -1768,6 +2449,34 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
               </p>
             </div>
 
+            <div className="flex justify-center gap-1.5 bg-[#211C17] border border-[#3B3228] p-1 rounded-xl w-fit mx-auto">
+              {(
+                [
+                  { id: 'en', label: 'English Teacher' },
+                  { id: 'zh', label: '中文老师' },
+                  { id: 'both', label: 'English + 中文' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setSongLang(tab.id);
+                    setPerSongLang({});
+                    if (playingSongId) {
+                      const cur = songs.find((s) => s.id === playingSongId);
+                      if (cur) startTeacherSongFromLine(cur, Math.max(0, activeLyricIdx), tab.id);
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    songLang === tab.id ? 'bg-[#3D7A5A] text-white' : 'text-[#A89B8C]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex flex-wrap justify-center gap-2">
               {songs.map((s) => {
                 const isThisPlaying = playingSongId === s.id;
@@ -1775,7 +2484,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                   <button
                     key={s.id}
                     type="button"
-                    onClick={() => toggleSongKaraoke(s)}
+                    onClick={() => toggleSongTeacherGuide(s)}
                     className={`px-4 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border cursor-pointer ${
                       isThisPlaying
                         ? 'bg-[#3D7A5A] border-[#3D7A5A] text-white'
@@ -1783,7 +2492,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                     }`}
                   >
                     {isThisPlaying ? '■ Stop: ' : '▶ '}
-                    {s.chineseTitle}
+                    {songLang === 'en' ? s.title.split('(')[0].trim() : s.chineseTitle}
                   </button>
                 );
               })}
