@@ -58,6 +58,15 @@ function getErrorStatusAndMessage(err: unknown): { status: number; message: stri
   if (raw.includes("403") || raw.includes("PERMISSION_DENIED")) {
     return { status: 403, message: "API permission denied. Please verify your Gemini API key in Settings > Secrets." };
   }
+  if (raw.includes("prepayment credits") || raw.includes('"code":402') || raw.includes("billing#prepay")) {
+    return { status: 402, message: "This Gemini API key belongs to a project whose billing credits have run out. Please use a key from a free-tier project, or add credits to the project." };
+  }
+  if (raw.includes('"code":503') || raw.includes("UNAVAILABLE") || raw.includes("high demand")) {
+    return { status: 503, message: "Gemini is very busy right now." };
+  }
+  if (raw.includes('"code":404') || raw.includes("is not found for API version") || raw.includes("not supported for generateContent")) {
+    return { status: 404, message: "The AI model name is not available for this API key." };
+  }
   if (raw.includes("location is not supported") || raw.includes("FAILED_PRECONDITION")) {
     return { status: 403, message: "Gemini is not available from this server's region. Please host the app in a supported region such as the US." };
   }
