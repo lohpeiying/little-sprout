@@ -434,14 +434,17 @@ async function resolveTtsAudioBase64(
 export function cleanLyricsForSpeech(text: string): string {
   return text.replace(/[A-Za-z]+(?:-[A-Za-z]+)+/g, (chain) => {
     const parts = chain.split('-');
+    // Letter chains such as E-I-E-I-O or L-M-N-O are spoken letter by letter
     if (parts.every((p) => p.length <= 1)) {
       return parts.join(' ');
     }
-    const lower = parts.map((p) => p.toLowerCase());
-    if (lower.every((p) => p === lower[0])) {
-      return lower.join(' ');
+    // Syllable chunks written in capitals (CL-AP, TH-OUGHTs, TO-GETH-ER) become whole words
+    if (parts.every((p) => /^[A-Z]+s?$/.test(p))) {
+      const lower = parts.map((p) => p.toLowerCase());
+      return lower.every((p) => p === lower[0]) ? lower.join(' ') : lower.join('');
     }
-    return lower.join('');
+    // Anything else (Pat-a-Cake, A-a-Apple, Sing-Along) is separate words
+    return parts.join(' ');
   });
 }
 
@@ -846,6 +849,7 @@ export function speakText(
     options?.onEnd?.();
     return;
   }
+  text = cleanLyricsForSpeech(text);
 
   try {
     if (window.speechSynthesis.paused) {

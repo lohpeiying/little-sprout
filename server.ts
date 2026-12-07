@@ -232,6 +232,18 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
 
+function cleanLyricsForSpeech(text: string): string {
+  return text.replace(/[A-Za-z]+(?:-[A-Za-z]+)+/g, (chain) => {
+    const parts = chain.split("-");
+    if (parts.every((p) => p.length <= 1)) return parts.join(" ");
+    if (parts.every((p) => /^[A-Z]+s?$/.test(p))) {
+      const lower = parts.map((p) => p.toLowerCase());
+      return lower.every((p) => p === lower[0]) ? lower.join(" ") : lower.join("");
+    }
+    return parts.join(" ");
+  });
+}
+
 const ttsServerCache = new Map<string, string>();
 
 app.post("/api/tts", async (req, res) => {
@@ -251,7 +263,7 @@ app.post("/api/tts", async (req, res) => {
       return;
     }
 
-    const cleanText = text.trim().slice(0, 1200);
+    const cleanText = cleanLyricsForSpeech(text.trim()).slice(0, 1200);
     const detectedLang: "en" | "zh" =
       lang === "zh" || (!lang && /[\u4e00-\u9fff]/.test(cleanText) && !/[a-zA-Z]{3,}/.test(cleanText))
         ? "zh"

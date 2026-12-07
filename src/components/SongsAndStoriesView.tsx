@@ -1359,8 +1359,27 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     audio.play().catch(() => {});
   };
 
+  const anythingPlaying =
+    Boolean(playingSongId) ||
+    songPlayMode !== null ||
+    isReading ||
+    voiceLoading ||
+    rhymeSingPhase !== null ||
+    studioPlayMode !== null;
+
   return (
     <section className="space-y-6">
+      {anythingPlaying && (
+        <button
+          type="button"
+          onClick={stopAllPlayback}
+          aria-label="Stop all singing and music"
+          className="fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 px-5 py-3 min-h-[48px] rounded-full bg-[#B91C1C] hover:bg-[#991B1B] text-white text-sm font-semibold shadow-lg cursor-pointer"
+        >
+          <Square className="w-4 h-4 fill-current" />
+          Stop
+        </button>
+      )}
       {/* Phonics Songs Section */}
       <div className="bg-white border border-[#E8DFD1] rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
