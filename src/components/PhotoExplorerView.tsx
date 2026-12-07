@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChildProfile, PhotoDiscoveryItem } from '../types';
-import { playPopSound, playSuccessChime, speakText } from '../utils/audio';
+import { playPopSound, playSuccessChime, speakText, speakTeacher } from '../utils/audio';
 import { mediaDb } from '../utils/mediaDb';
 import { Camera, Loader2, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
 
@@ -157,7 +157,10 @@ export const PhotoExplorerView: React.FC<PhotoExplorerViewProps> = ({
       }
       onDiscoverySaved();
       playSuccessChime();
-      speakText(`Look! It is ${item.englishWord}! ${item.kidExplanation}`, 'en-US');
+      speakTeacher(
+        `Wow, look what you found! It is a ${item.englishWord}! ${item.kidExplanation} Here is a fun fact! ${item.funFact} Now it is your turn. Can you say ${item.englishWord}? Great job! Now go and teach Mommy and Daddy!`,
+        'en-US'
+      );
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       const clean = raw.replace(/\{.*?\}/g, '').trim();
@@ -265,7 +268,7 @@ export const PhotoExplorerView: React.FC<PhotoExplorerViewProps> = ({
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => speakText(result.englishWord, 'en-US')}
+                      onClick={() => speakTeacher(`${result.englishWord}! Can you say ${result.englishWord}?`, 'en-US')}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-lg bg-[#3D7A5A] text-white text-xs font-semibold cursor-pointer"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
@@ -296,7 +299,7 @@ export const PhotoExplorerView: React.FC<PhotoExplorerViewProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => speakText(result.teachParentPrompt, 'en-US')}
+                    onClick={() => speakTeacher(result.teachParentPrompt, 'en-US')}
                     className="p-2 rounded-lg bg-white border border-[#F2D18A] text-[#92400E] shrink-0 cursor-pointer"
                     aria-label="Read prompt aloud"
                   >

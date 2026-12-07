@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Play, Square, Volume2, CheckCircle2 } from 'lucide-react';
 import { GameLanguage, WordEntry, VoiceRecordingItem } from '../types';
-import { playSuccessChime, speakText } from '../utils/audio';
+import { playSuccessChime, speakText, speakTeacher } from '../utils/audio';
 import { mediaDb } from '../utils/mediaDb';
 
 interface VoicePracticePanelProps {
@@ -205,9 +205,9 @@ export const VoicePracticePanel: React.FC<VoicePracticePanelProps> = ({
           type="button"
           onClick={() =>
             isZh
-              ? speakText(`跟我一起读：${word.chinese}，${word.pinyin}！`, 'zh-CN')
-              : speakText(
-                  `Listen and repeat: ${word.english.toLowerCase()}! ${word.phonicsSounds.join(', ')} — ${word.english.toLowerCase()}!`,
+              ? speakTeacher(`跟我一起读：${word.chinese}！${word.chinese}！你来试试看？`, 'zh-CN')
+              : speakTeacher(
+                  `Listen and repeat! ${word.english.toLowerCase()}! Now it is your turn. Can you say ${word.english.toLowerCase()}?`,
                   'en-US'
                 )
           }

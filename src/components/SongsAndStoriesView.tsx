@@ -441,7 +441,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     return true;
   };
 
-  // Continuous full-verse Teacher Singing with synchronized line highlighting & prefetching
+  // Continuous full-verse Teacher Singing (one cohesive musical voice/key across all lines)
   const playContinuousVerseSingAlong = async (
     lines: { en: string; zh: string; beats?: number }[],
     startIdx: number,
@@ -452,52 +452,79 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     playbackRate: number,
     onLineProgress: (lineIdx: number, unit: 'en' | 'zh', lineRatio: number) => void
   ): Promise<boolean> => {
-    for (let idx = startIdx; idx < lines.length; idx++) {
-      if (playbackTokenRef.current !== token) return false;
-      const line = lines[idx];
-      onLineProgress(idx, 'en', 0);
+    const slice = lines.slice(startIdx);
+    if (slice.length === 0) return true;
 
-      // Prefetch next line in background
-      const nextLine = lines[idx + 1];
-      if (nextLine) {
-        if (langChoice === 'en' || langChoice === 'both') {
-          prefetchTtsAudio(nextLine.en.replace(/-/g, ' '), {
-            lang: 'en',
-            singing: true,
-            ttsMode: 'singAlong',
-            songTitle: enSongTitle,
-            voiceName: 'Kore',
-          });
+    const weights = slice.map((l) => Math.max(2, l.beats || 6));
+    const totalWeight = weights.reduce((s, w) => s + w, 0);
+    const getOffsetAndRatio = (ratio: number) => {
+      const target = Math.min(totalWeight - 0.001, Math.max(0, ratio * totalWeight));
+      let acc = 0;
+      for (let idx = 0; idx < weights.length; idx++) {
+        const w = weights[idx];
+        if (target < acc + w || idx === weights.length - 1) {
+          return { offset: idx, lineRatio: Math.min(1, Math.max(0, (target - acc) / w)) };
         }
-        if (langChoice === 'zh' || langChoice === 'both') {
-          prefetchTtsAudio(nextLine.zh, {
-            lang: 'zh',
-            singing: true,
-            ttsMode: 'singAlong',
-            songTitle: zhSongTitle || enSongTitle,
-            voiceName: 'Zephyr',
-          });
-        }
+        acc += w;
       }
+      return { offset: 0, lineRatio: 0 };
+    };
 
-      const ok = await playBilingualLineCleanly(
-        line.en,
-        line.zh,
-        langChoice,
-        true,
-        token,
-        (unit, ratio) => onLineProgress(idx, unit, ratio),
-        playbackRate,
-        enSongTitle,
-        zhSongTitle
-      );
-      if (!ok || playbackTokenRef.current !== token) return false;
+    const enFull = slice.map((l) => l.en.replace(/-/g, ' ')).join('\n');
+    const zhFull = slice.map((l) => l.zh).join('\n');
 
-      // Gentle musical breath pause between lines
-      if (idx < lines.length - 1 && playbackTokenRef.current === token) {
-        await new Promise((r) => setTimeout(r, 260));
-      }
+    if (langChoice === 'both') {
+      prefetchTtsAudio(zhFull, {
+        lang: 'zh',
+        singing: true,
+        ttsMode: 'singAlong',
+        songTitle: zhSongTitle || enSongTitle,
+        voiceName: 'Zephyr',
+      });
     }
+
+    if (langChoice === 'en' || langChoice === 'both') {
+      if (playbackTokenRef.current !== token) return false;
+      const ok = await playTtsAudio(enFull, {
+        lang: 'en',
+        singing: true,
+        ttsMode: 'singAlong',
+        songTitle: enSongTitle,
+        voiceName: 'Kore',
+        playbackRate,
+        awaitEnded: true,
+        onLoadingChange: setVoiceLoading,
+        onProgress: (ratio) => {
+          if (playbackTokenRef.current !== token) return;
+          const { offset, lineRatio } = getOffsetAndRatio(ratio);
+          onLineProgress(startIdx + offset, 'en', lineRatio);
+        },
+        onError: setVoiceError,
+      });
+      if (!ok || playbackTokenRef.current !== token) return false;
+    }
+
+    if (langChoice === 'zh' || langChoice === 'both') {
+      if (playbackTokenRef.current !== token) return false;
+      const ok = await playTtsAudio(zhFull, {
+        lang: 'zh',
+        singing: true,
+        ttsMode: 'singAlong',
+        songTitle: zhSongTitle || enSongTitle,
+        voiceName: 'Zephyr',
+        playbackRate,
+        awaitEnded: true,
+        onLoadingChange: setVoiceLoading,
+        onProgress: (ratio) => {
+          if (playbackTokenRef.current !== token) return;
+          const { offset, lineRatio } = getOffsetAndRatio(ratio);
+          onLineProgress(startIdx + offset, 'zh', lineRatio);
+        },
+        onError: setVoiceError,
+      });
+      if (!ok || playbackTokenRef.current !== token) return false;
+    }
+
     return true;
   };
 

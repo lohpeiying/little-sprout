@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArtworkItem, ChildProfile, ImaginedStoryItem, VoiceRecordingItem } from '../types';
-import { playPopSound, playSuccessChime, speakText } from '../utils/audio';
+import { playPopSound, playSuccessChime, speakText, speakTeacher } from '../utils/audio';
 import { mediaDb } from '../utils/mediaDb';
 import { BookHeart, Brush, Loader2, Mic, Palette, Save, Sparkles, Trash2, Undo2, Volume2 } from 'lucide-react';
 
@@ -211,7 +211,7 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
       }
       onCreated('story');
       playSuccessChime();
-      speakText(`${item.title}. ${item.scenes?.[0]?.caption || ''}`, 'en-US');
+      speakTeacher(`${item.title}! Are you ready for a story? ${item.scenes?.[0]?.caption || ''} What do you think will happen next?`, 'en-US');
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       const clean = raw.replace(/\{.*?\}/g, '').trim();
@@ -407,8 +407,10 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  speakText(
-                    `${activeStory.title}. ${activeStory.scenes.map((s) => s.caption).join(' ')}`,
+                  speakTeacher(
+                    `${activeStory.title}! Are you ready? Let us begin. ${activeStory.scenes
+                      .map((s, i) => `${s.caption}${i < activeStory.scenes.length - 1 ? ' What happens next?' : ' The end! Did you like it?'}`)
+                      .join(' ')}`,
                     'en-US'
                   )
                 }
@@ -426,7 +428,7 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
                 return (
                   <div
                     key={sIdx}
-                    onClick={() => speakText(scene.caption, 'en-US')}
+                    onClick={() => speakTeacher(scene.caption, 'en-US')}
                     className="bg-white border border-[#E8DFD1] rounded-xl overflow-hidden cursor-pointer hover:border-[#3D7A5A] transition-colors"
                   >
                     <svg viewBox="0 0 240 140" className="w-full h-32 block" aria-hidden="true">

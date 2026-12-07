@@ -413,7 +413,7 @@ app.post("/api/explore-photo", async (req, res) => {
             },
           },
           {
-            text: `You are a warm, gentle bilingual preschool teacher helping ${name} (age ${age}) learn about the real world around them. Identify the main everyday object in this photo. Give the English word, a clear phonics syllable/sound breakdown with hyphens in uppercase (like "AP-PLE", "TH-OUGHT", "BA-NA-NA", "C-UP"), the Simplified Chinese word, Pinyin with tone marks, a short warm explanation suitable for a ${age}-year-old, a delightful fun fact, and a "Teach Mommy & Daddy" prompt so the child can proudly share what they learned with their parents.`,
+            text: `You are a warm, gentle bilingual preschool teacher helping ${name} (age ${age}) learn about the real world around them. Identify the main everyday object in this photo. Give the English word, a clear phonics syllable/sound breakdown with hyphens in uppercase (like "AP-PLE", "TH-OUGHT", "BA-NA-NA", "C-UP"), the Simplified Chinese word, Pinyin with tone marks, a short warm explanation suitable for a ${age}-year-old written like a cheerful teacher talking to the child (use the child's name, short sentences, and one friendly question such as "Can you find another one?"), a delightful fun fact, and a "Teach Mommy & Daddy" prompt so the child can proudly share what they learned with their parents. Never use hyphenated letter lists inside the explanation or fun fact.`,
           },
         ],
       },
@@ -481,7 +481,7 @@ app.post("/api/imagine-story", async (req, res) => {
       model: "gemini-4-hydrogen",
       contents: `A ${age}-year-old child named ${name} is trying to relay this imaginative idea: "${childIdea.trim()}".
 Turn this into a cozy 4-scene picture-book story that brings their imagination to life for both the child and their parents.
-Keep sentences rhythmic, joyful, and clear for age ${age}. Include Simplified Chinese translations for each scene, 3 bilingual vocabulary words from the story with phonics breakdowns (like "DR-A-GON"), and a warm "What Your Child Is Imagining" note for parents.`,
+Keep sentences rhythmic, joyful, and clear for age ${age}. Write each scene caption like a teacher reading aloud to the child: short sentences, sound words, and end scenes 1 to 3 with a small question for the child (for example "Can you guess what happens next?"). Do not use hyphenated letter lists in captions. Include Simplified Chinese translations for each scene, 3 bilingual vocabulary words from the story with phonics breakdowns (like "DR-A-GON"), and a warm "What Your Child Is Imagining" note for parents.`,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: "application/json",

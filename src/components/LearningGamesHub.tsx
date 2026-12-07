@@ -14,7 +14,7 @@ import { ShapeSorterGame } from './ShapeSorterGame';
 import { WritingPracticeGame } from './WritingPracticeGame';
 import { AddCustomWordModal } from './AddCustomWordModal';
 import { AvatarSvg } from './AvatarSvg';
-import { playPopSound, playSuccessChime, speakText } from '../utils/audio';
+import { playPopSound, playSuccessChime, speakText, speakTeacher } from '../utils/audio';
 import { getChinesePuzzlePieces } from '../utils/chineseGame';
 import {
   Award,
@@ -160,6 +160,8 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
       if (w.ageTier !== selectedTier) return false;
       if (categoryFilter !== 'all' && w.category !== categoryFilter) return false;
       if (themeFilter === 'mom') return w.isCustom || w.theme === 'mom';
+      // Singapore Pack only appears when its own pack is chosen, never in the default 10 words
+      if (themeFilter === 'all' && w.theme === 'sg') return false;
       if (themeFilter !== 'all' && w.theme !== themeFilter) return false;
       return true;
     });
@@ -723,7 +725,15 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  speakText(isZh ? currentWord.promptZh : currentWord.promptEn, isZh ? 'zh-CN' : 'en-US')
+                  isZh
+                    ? speakTeacher(
+                        `${currentWord.chinese}！我们一起来说，${currentWord.chinese}！你真棒！`,
+                        'zh-CN'
+                      )
+                    : speakTeacher(
+                        `${currentWord.english.toLowerCase()}! Can you say ${currentWord.english.toLowerCase()}? Say it with me! ${currentWord.english.toLowerCase()}! Great job!`,
+                        'en-US'
+                      )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-lg border border-[#E5D9C5] bg-white text-xs font-medium text-[#2B241D] hover:bg-[#F7F1E5] whitespace-nowrap shrink-0 cursor-pointer"
               >

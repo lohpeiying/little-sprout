@@ -801,6 +801,7 @@ export async function playTtsAudio(
 }
 
 export function stopSpeech() {
+  teacherRunId += 1;
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
@@ -888,4 +889,94 @@ export function speakText(
   } catch {
     options?.onEnd?.();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Teacher-style speech: warm female voice when available, sentence-by-sentence
+// delivery with lively pitch, rate and short pauses so it never sounds monotone.
+// ---------------------------------------------------------------------------
+let teacherRunId = 0;
+
+const TEACHER_VOICE_HINTS_EN = [
+  'samantha', 'karen', 'moira', 'tessa', 'serena', 'google us english', 'google uk english female',
+  'aria', 'jenny', 'zira', 'female',
+];
+const TEACHER_VOICE_HINTS_ZH = [
+  'tingting', 'ting-ting', 'meijia', 'mei-jia', 'sinji', 'sin-ji', 'xiaoxiao', 'xiaoyi', 'yaoyao',
+  'huihui', 'google 普通话', 'google mandarin', 'female',
+];
+
+function pickTeacherVoice(lang: 'en-US' | 'zh-CN'): SpeechSynthesisVoice | undefined {
+  const voices = getAvailableVoices();
+  const isZhLang = lang === 'zh-CN';
+  const langOk = (v: SpeechSynthesisVoice) => {
+    const l = v.lang.toLowerCase().replace('_', '-');
+    return isZhLang ? l.startsWith('zh') : l.startsWith('en');
+  };
+  const pool = voices.filter(langOk);
+  const hints = isZhLang ? TEACHER_VOICE_HINTS_ZH : TEACHER_VOICE_HINTS_EN;
+  for (const hint of hints) {
+    const hit = pool.find((v) => v.name.toLowerCase().includes(hint));
+    if (hit) return hit;
+  }
+  return pool[0];
+}
+
+function splitIntoSentences(text: string): string[] {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  const parts = cleaned.match(/[^.!?。！？]+[.!?。！？]*/g) || [cleaned];
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+export function speakTeacher(
+  text: string,
+  lang: 'en-US' | 'zh-CN' = 'en-US',
+  options?: { onEnd?: () => void }
+) {
+  if (globalMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    options?.onEnd?.();
+    return;
+  }
+  try {
+    if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+    window.speechSynthesis.cancel();
+  } catch {
+    // ignore
+  }
+
+  teacherRunId += 1;
+  const runId = teacherRunId;
+  const sentences = splitIntoSentences(text);
+  const voice = pickTeacherVoice(lang);
+
+  const speakAt = (idx: number) => {
+    if (runId !== teacherRunId) return;
+    if (idx >= sentences.length) {
+      options?.onEnd?.();
+      return;
+    }
+    const sentence = sentences[idx];
+    const isQuestion = /[?？]$/.test(sentence);
+    const isExclaim = /[!！]$/.test(sentence);
+    const u = new SpeechSynthesisUtterance(sentence);
+    u.lang = lang;
+    if (voice) u.voice = voice;
+    // Lively contour: excited openings, rising questions, gentle statements
+    u.pitch = isQuestion ? 1.35 : isExclaim ? 1.3 : idx === 0 ? 1.25 : 1.15;
+    u.rate = (lang === 'zh-CN' ? 0.82 : 0.86) + (isExclaim ? 0.04 : 0);
+    u.volume = 1;
+    const next = () => {
+      if (runId !== teacherRunId) return;
+      window.setTimeout(() => speakAt(idx + 1), isQuestion ? 700 : 280);
+    };
+    u.onend = next;
+    u.onerror = next;
+    try {
+      window.speechSynthesis.speak(u);
+    } catch {
+      next();
+    }
+  };
+
+  speakAt(0);
 }
