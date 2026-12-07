@@ -8,6 +8,7 @@ import {
   playTone,
   playTtsAudio,
   prefetchTtsAudio,
+  cleanLyricsForSpeech,
   startGentleMelodyBed,
   startSoftBeatPulse,
   stopGentleMelodyBed,
@@ -402,7 +403,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     enSongTitle?: string,
     zhSongTitle?: string
   ): Promise<boolean> => {
-    const cleanEn = enText.replace(/-/g, ' ');
+    const cleanEn = cleanLyricsForSpeech(enText);
     const ttsMode = singing ? 'singAlong' : 'standard';
     if (langChoice === 'en' || langChoice === 'both') {
       if (playbackTokenRef.current !== token) return false;
@@ -470,7 +471,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       return { offset: 0, lineRatio: 0 };
     };
 
-    const enFull = slice.map((l) => l.en.replace(/-/g, ' ')).join('\n');
+    const enFull = slice.map((l) => cleanLyricsForSpeech(l.en)).join('\n');
     const zhFull = slice.map((l) => l.zh).join('\n');
 
     if (langChoice === 'both') {
@@ -585,7 +586,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         const nextLine = song.lyrics[idx];
         if (!nextLine) return;
         if (effectiveLang === 'en' || effectiveLang === 'both') {
-          prefetchTtsAudio(nextLine.en.replace(/-/g, ' '), {
+          prefetchTtsAudio(cleanLyricsForSpeech(nextLine.en), {
             lang: 'en',
             singing: true,
             ttsMode: 'singAlong',
@@ -848,7 +849,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         const nextRhymeLine = story.lines[lIdx + 1];
         if (nextRhymeLine) {
           if (effectiveLang === 'en' || effectiveLang === 'both') {
-            prefetchTtsAudio(nextRhymeLine.en.replace(/-/g, ' '), {
+            prefetchTtsAudio(cleanLyricsForSpeech(nextRhymeLine.en), {
               lang: 'en',
               singing: true,
               ttsMode: 'singAlong',
@@ -983,7 +984,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     const zhUnits = (line.zh.match(/[\u4e00-\u9fff]/g) || Array.from(line.zh)).length;
 
     if (storyLang === 'en' || storyLang === 'both') {
-      await playTtsAudio(line.en.replace(/-/g, ' '), {
+      await playTtsAudio(cleanLyricsForSpeech(line.en), {
         lang: 'en',
         singing: false,
         ttsMode: 'phonicsSlow',
@@ -1138,10 +1139,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     setVoiceError('');
     const zhMatch = focusWord.match(/[\u4e00-\u9fff]+/g)?.join(' ') || '';
     const enRaw = focusWord.replace(/[\u4e00-\u9fff]/g, '').trim();
-    const enMatch =
-      enRaw && !/[a-z]/.test(enRaw) && enRaw.includes('-') && !enRaw.includes('E-I')
-        ? enRaw.replace(/-/g, '')
-        : enRaw.replace(/-/g, ' ');
+    const enMatch = cleanLyricsForSpeech(enRaw);
     if (enMatch && zhMatch) {
       await playBilingualLineCleanly(enMatch, zhMatch, langOverride ?? songLang, false, token);
     } else if (zhMatch) {

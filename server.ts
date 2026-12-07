@@ -58,6 +58,9 @@ function getErrorStatusAndMessage(err: unknown): { status: number; message: stri
   if (raw.includes("403") || raw.includes("PERMISSION_DENIED")) {
     return { status: 403, message: "API permission denied. Please verify your Gemini API key in Settings > Secrets." };
   }
+  if (raw.includes("location is not supported") || raw.includes("FAILED_PRECONDITION")) {
+    return { status: 403, message: "Gemini is not available from this server's region. Please host the app in a supported region such as the US." };
+  }
   if (raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED")) {
     return { status: 429, message: "Rate limit reached. Please wait a moment and try again." };
   }
@@ -396,14 +399,19 @@ app.post("/api/explore-photo", async (req, res) => {
   const name = childName?.trim() || "Little Explorer";
 
   if (!process.env.GEMINI_API_KEY) {
-    res.json(buildFallbackPhotoDiscovery(age, name));
+    res.status(401).json({ error: "Gemini API key is not configured on the server, so the photo cannot be recognised." });
     return;
   }
 
   try {
     const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const photoModels = ["gemini-4-hydrogen", "gemini-flash-latest"];
+    let response: Awaited<ReturnType<typeof ai.models.generateContent>> | undefined;
+    let lastErr: unknown = null;
+    for (const photoModel of photoModels) {
+      try {
+        response = await ai.models.generateContent({
+      model: photoModel,
       contents: {
         parts: [
           {
@@ -418,7 +426,7 @@ app.post("/api/explore-photo", async (req, res) => {
         ],
       },
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        ...(photoModel === "gemini-4-hydrogen" ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
@@ -446,12 +454,23 @@ app.post("/api/explore-photo", async (req, res) => {
       },
     });
 
-    const parsed = JSON.parse((response.text ?? "{}").trim());
+        if (response?.text) break;
+      } catch (modelErr) {
+        lastErr = modelErr;
+        console.error(`[Explore Photo:${photoModel}]`, modelErr instanceof Error ? modelErr.message : String(modelErr));
+      }
+    }
+    if (!response?.text) {
+      throw lastErr ?? new Error("No answer returned for this photo.");
+    }
+
+    const parsed = JSON.parse(response.text.trim());
     res.json(parsed);
   } catch (err) {
     console.error("[Explore Photo Error]", err);
-    // Graceful fallback so the child always learns and sees discoveries
-    res.json(buildFallbackPhotoDiscovery(age, name));
+    // Honest error: never save a made-up discovery that does not match the child's photo
+    const { status, message } = getErrorStatusAndMessage(err);
+    res.status(status).json({ error: `${message} Please try the photo again in a moment.` });
   }
 });
 

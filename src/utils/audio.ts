@@ -428,6 +428,23 @@ async function resolveTtsAudioBase64(
   }
 }
 
+// Turns syllable-chunked lyrics (e.g. "CL-AP", "TH-OUGHT", "twin-kle") into whole words so
+// the voice says "clap" and not "C L A P". Letter chains like "E-I-E-I-O" or "L-M-N-O" stay as letters,
+// and repeated chunks like "MOO-MOO" become "moo moo".
+export function cleanLyricsForSpeech(text: string): string {
+  return text.replace(/[A-Za-z]+(?:-[A-Za-z]+)+/g, (chain) => {
+    const parts = chain.split('-');
+    if (parts.every((p) => p.length <= 1)) {
+      return parts.join(' ');
+    }
+    const lower = parts.map((p) => p.toLowerCase());
+    if (lower.every((p) => p === lower[0])) {
+      return lower.join(' ');
+    }
+    return lower.join('');
+  });
+}
+
 export function prefetchTtsAudio(
   text: string,
   options?: {
@@ -439,6 +456,7 @@ export function prefetchTtsAudio(
     voiceName?: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
   }
 ) {
+  text = cleanLyricsForSpeech(text);
   if (!text.trim() || globalMuted) return;
   void resolveTtsAudioBase64(text, options).catch(() => {
     // Silent background warmup
@@ -572,6 +590,7 @@ export async function playTtsAudio(
     onError?: (msg: string) => void;
   }
 ): Promise<boolean> {
+  text = cleanLyricsForSpeech(text);
   ttsPlaybackToken += 1;
   if (activeTtsProgressInterval !== null) {
     window.clearInterval(activeTtsProgressInterval);
