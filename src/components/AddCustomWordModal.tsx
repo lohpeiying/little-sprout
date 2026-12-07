@@ -74,7 +74,7 @@ export const AddCustomWordModal: React.FC<AddCustomWordModalProps> = ({
       emoji: emoji.trim() || '🌟',
       sceneTheme,
       color: '#E07A5F',
-      promptEn: `Tap and sound out ${parts.join(', ')} — ${cleanEn}!`,
+      promptEn: `Tap and sound out ${parts.map((p) => p.toLowerCase()).join(', ')} — ${cleanEn.toLowerCase()}!`,
       promptZh: `点一点泡泡，跟我读 ${cleanZh}！`,
     };
 

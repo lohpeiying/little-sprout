@@ -23,6 +23,7 @@ import {
   Pencil,
   Plus,
   Puzzle,
+  RefreshCw,
   RotateCcw,
   Shuffle,
   Sparkles,
@@ -33,6 +34,7 @@ import {
 } from 'lucide-react';
 
 const CUSTOM_WORDS_KEY = 'little-sprout-custom-words-v1';
+const WORDS_PER_PLAY = 10;
 
 function hashString(input: string): number {
   let h = 0;
@@ -40,6 +42,17 @@ function hashString(input: string): number {
     h = (h * 31 + input.charCodeAt(i)) >>> 0;
   }
   return h;
+}
+
+function seededShuffle<T>(arr: T[], seed: number): T[] {
+  const copy = [...arr];
+  let s = (seed >>> 0) || 1;
+  for (let i = copy.length - 1; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
 }
 
 interface LearningGamesHubProps {
@@ -152,28 +165,44 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
     });
   }, [allWordsPool, selectedTier, categoryFilter, themeFilter]);
 
-  // Fresh session seed so Words & Matching pick new words on every play
-  const [sessionWordSeed] = useState<number>(() => Math.floor(Math.random() * 100000));
+  // Fresh batch seed so Words churns a new set of 10 words every play & filter switch
+  const [wordBatchSeed, setWordBatchSeed] = useState<number>(() => Math.floor(Math.random() * 100000));
 
-  // Daily/play rotation: fresh unpracticed word per play & child
+  const displayedWords = useMemo(() => {
+    if (filteredWords.length === 0) return [];
+    const custom = filteredWords.filter((w) => w.isCustom);
+    const nonCustom = filteredWords.filter((w) => !w.isCustom);
+    const unmastered = seededShuffle(
+      nonCustom.filter((w) => !activeChild.stats.wordsMastered.includes(w.id)),
+      wordBatchSeed + hashString(`${activeChild.id}:${selectedTier}:${categoryFilter}:${themeFilter}`)
+    );
+    const mastered = seededShuffle(
+      nonCustom.filter((w) => activeChild.stats.wordsMastered.includes(w.id)),
+      wordBatchSeed + 7919
+    );
+    return [...custom, ...unmastered, ...mastered].slice(0, WORDS_PER_PLAY);
+  }, [filteredWords, activeChild.id, activeChild.stats.wordsMastered, selectedTier, categoryFilter, themeFilter, wordBatchSeed]);
+
+  // Daily/play rotation: fresh unpracticed word from the current 10-word batch
   const dailyWordId = useMemo(() => {
-    if (filteredWords.length === 0) return null;
+    if (displayedWords.length === 0) return null;
     const todayKey = new Date().toISOString().slice(0, 10);
-    const unmastered = filteredWords.filter(
+    const unmastered = displayedWords.filter(
       (w) => !activeChild.stats.wordsMastered.includes(w.id)
     );
-    const pool = unmastered.length > 0 ? unmastered : filteredWords;
+    const pool = unmastered.length > 0 ? unmastered : displayedWords;
     const idx =
-      (hashString(`${todayKey}:${activeChild.id}:${selectedTier}`) + sessionWordSeed) %
+      (hashString(`${todayKey}:${activeChild.id}:${selectedTier}`) + wordBatchSeed) %
       pool.length;
-    return pool[idx]?.id || filteredWords[0].id;
-  }, [filteredWords, activeChild.id, activeChild.stats.wordsMastered, selectedTier, sessionWordSeed]);
+    return pool[idx]?.id || displayedWords[0].id;
+  }, [displayedWords, activeChild.id, activeChild.stats.wordsMastered, selectedTier, wordBatchSeed]);
 
   // Keep age tier & daily word synced when switching between children
   useEffect(() => {
     setSelectedTier(activeChild.ageTier);
     setMatchingStyle(activeChild.ageTier === '1-2' ? 'guided' : 'memory');
     setSelectedWordId(null);
+    setWordBatchSeed((s) => s + 1);
     setEditingBoardName(false);
     setBoardNameDraft(activeChild.name);
     setMatchedIds([]);
@@ -185,11 +214,29 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
   }, [activeChild.id, activeChild.ageTier, activeChild.name]);
 
   const currentWord: WordEntry =
-    filteredWords.find((w) => w.id === selectedWordId) ||
-    filteredWords.find((w) => w.id === dailyWordId) ||
+    displayedWords.find((w) => w.id === selectedWordId) ||
+    displayedWords.find((w) => w.id === dailyWordId) ||
+    displayedWords[0] ||
     filteredWords[0] ||
     CURRICULUM_WORDS[0];
   const tierInfo = AGE_TIERS.find((t) => t.id === selectedTier) || AGE_TIERS[0];
+
+  const currentWordIndex = Math.max(0, displayedWords.findIndex((w) => w.id === currentWord.id));
+  const handleNextWord = () => {
+    if (displayedWords.length === 0) return;
+    const nextIdx = (currentWordIndex + 1) % displayedWords.length;
+    if (nextIdx === 0) {
+      // Completed all 10 words in this session! Celebrate and churn next 10!
+      setWordBatchSeed((s) => s + 1);
+      setSelectedWordId(null);
+      playSuccessChime();
+    } else {
+      playPopSound();
+      const nextWord = displayedWords[nextIdx];
+      setSelectedWordId(nextWord.id);
+      speakText(isZh ? nextWord.chinese : nextWord.english.toLowerCase(), isZh ? 'zh-CN' : 'en-US');
+    }
+  };
 
   const matchingWords = useMemo(() => {
     const tierWords = allWordsPool.filter((w) => w.ageTier === selectedTier);
@@ -241,7 +288,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
           kind: 'word',
           label: w.english,
           sub: w.phonicsParts.join('-'),
-          spoken: w.english,
+          spoken: w.english.toLowerCase(),
           spokenLang: 'en-US',
         });
       }
@@ -304,8 +351,8 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
             ? `这是“${tappedWord.chinese}（${tappedWord.pinyin}）”，再听一听，找找“${guidedTargetWord.chinese}”在哪里！`
             : `再试试看！找找“${guidedTargetWord.chinese}”。`
           : tappedWord
-          ? `That is ${tappedWord.english} (${tappedWord.chinese}). Listen and find ${guidedTargetWord.english} (${guidedTargetWord.chinese})!`
-          : `Try again! Find ${guidedTargetWord.english}.`;
+          ? `That is ${tappedWord.english.toLowerCase()} (${tappedWord.chinese}). Listen and find ${guidedTargetWord.english.toLowerCase()} (${guidedTargetWord.chinese})!`
+          : `Try again! Find ${guidedTargetWord.english.toLowerCase()}.`;
         setMatchCoachMsg(msg);
         speakText(msg, isZh ? 'zh-CN' : 'en-US', { rate: 0.88 });
         return;
@@ -430,7 +477,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
       );
       onUnlockBadge('badge-phonics-pro');
       speakText(
-        isZh ? `太棒了！${currentWord.chinese}！` : `Awesome! ${currentWord.english}!`,
+        isZh ? `太棒了！${currentWord.chinese}！` : `Awesome! ${currentWord.english.toLowerCase()}!`,
         isZh ? 'zh-CN' : 'en-US'
       );
     }
@@ -482,6 +529,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
                     setSelectedTier(tier.id);
                     setMatchingStyle(tier.id === '1-2' ? 'guided' : 'memory');
                     setSelectedWordId(null);
+                    setWordBatchSeed((s) => s + 1);
                     resetMatchingRound();
                   }}
                   className={`px-3 py-1.5 min-h-[38px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -610,6 +658,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
                   onClick={() => {
                     setCategoryFilter(cat.id);
                     setSelectedWordId(null);
+                    setWordBatchSeed((s) => s + 1);
                   }}
                   className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     categoryFilter === cat.id
@@ -623,19 +672,37 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {filteredWords.length > WORDS_PER_PLAY && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playPopSound();
+                    setSelectedWordId(null);
+                    setWordBatchSeed((s) => s + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-lg border border-[#D4E6DA] bg-[#F4FAF6] text-xs font-semibold text-[#2B5B41] hover:bg-[#E7F4EC] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[#3D7A5A]" />
+                  {isZh ? '换一批 10 个词' : 'New 10 Words'}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
-                  if (filteredWords.length === 0) return;
+                  if (displayedWords.length === 0) return;
                   const pool =
-                    filteredWords.length > 1
-                      ? filteredWords.filter((w) => w.id !== currentWord.id)
-                      : filteredWords;
+                    displayedWords.length > 1
+                      ? displayedWords.filter((w) => w.id !== currentWord.id)
+                      : displayedWords;
                   const picked = pool[Math.floor(Math.random() * pool.length)];
                   if (picked) {
                     playPopSound();
                     setSelectedWordId(picked.id);
-                    speakText(isZh ? picked.chinese : picked.english, isZh ? 'zh-CN' : 'en-US');
+                    speakText(
+                      isZh ? picked.chinese : picked.english.toLowerCase(),
+                      isZh ? 'zh-CN' : 'en-US'
+                    );
                   }
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-lg border border-[#E5D9C5] bg-white text-xs font-semibold text-[#2B241D] hover:bg-[#F7F1E5] whitespace-nowrap shrink-0 cursor-pointer"
@@ -676,6 +743,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
               onClick={() => {
                 setThemeFilter('all');
                 setSelectedWordId(null);
+                setWordBatchSeed((s) => s + 1);
               }}
               className={`px-3 py-1 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 themeFilter === 'all'
@@ -692,6 +760,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
                 onClick={() => {
                   setThemeFilter(th.id);
                   setSelectedWordId(null);
+                  setWordBatchSeed((s) => s + 1);
                 }}
                 className={`px-3 py-1 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   themeFilter === th.id
@@ -704,7 +773,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
             ))}
           </div>
 
-          {filteredWords.length === 0 ? (
+          {displayedWords.length === 0 ? (
             <div className="bg-white border border-[#E8DFD1] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-[#6E6155]">
                 {themeFilter === 'mom'
@@ -721,6 +790,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
                   setCategoryFilter('all');
                   setThemeFilter('all');
                   setSelectedWordId(null);
+                  setWordBatchSeed((s) => s + 1);
                 }}
                 className="px-3 py-1.5 rounded-lg border border-[#DDD1BE] bg-[#FDF9F0] text-xs font-semibold text-[#2B241D] cursor-pointer"
               >
@@ -728,19 +798,30 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
               </button>
             </div>
           ) : (
-            <div className="flex flex-wrap gap-2">
-              {filteredWords.map((w) => {
-                const isSelected = w.id === currentWord.id;
-                const isMastered = activeChild.stats.wordsMastered.includes(w.id);
-                const isDailyPick = w.id === dailyWordId;
-                return (
-                  <div key={w.id} className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedWordId(w.id);
-                        speakText(isZh ? w.chinese : w.english, isZh ? 'zh-CN' : 'en-US');
-                      }}
+            <div className="space-y-2">
+              {filteredWords.length > WORDS_PER_PLAY && (
+                <p className="text-xs text-[#7A6D61]">
+                  {isZh
+                    ? `本次练习展示 ${displayedWords.length} 个词语（词库共 ${filteredWords.length} 个 · 点“换一批 10 个词”随时刷新）`
+                    : `Showing ${displayedWords.length} words this play · ${filteredWords.length} in pack (tap “New 10 Words” to churn a fresh set)`}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {displayedWords.map((w) => {
+                  const isSelected = w.id === currentWord.id;
+                  const isMastered = activeChild.stats.wordsMastered.includes(w.id);
+                  const isDailyPick = w.id === dailyWordId;
+                  return (
+                    <div key={w.id} className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedWordId(w.id);
+                          speakText(
+                            isZh ? w.chinese : w.english.toLowerCase(),
+                            isZh ? 'zh-CN' : 'en-US'
+                          );
+                        }}
                       className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[42px] rounded-xl border text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         isSelected
                           ? 'bg-[#2B241D] text-white border-[#2B241D]'
@@ -784,6 +865,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
                   </div>
                 );
               })}
+              </div>
             </div>
           )}
         </div>
@@ -798,6 +880,11 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
               ageTier={selectedTier}
               lang={gameLang}
               highScore={activeChild.stats.highScores.canvasTap[selectedTier] || 0}
+              wordProgress={{
+                current: currentWordIndex + 1,
+                total: displayedWords.length,
+              }}
+              onNextWord={handleNextWord}
               onScoreEarned={(pts, total) => {
                 onAwardStars(
                   1,

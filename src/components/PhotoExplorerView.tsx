@@ -17,6 +17,7 @@ export const PhotoExplorerView: React.FC<PhotoExplorerViewProps> = ({
   const [capturedDataUrl, setCapturedDataUrl] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [apiKeyNotice, setApiKeyNotice] = useState('');
   const [result, setResult] = useState<PhotoDiscoveryItem | null>(null);
   const [history, setHistory] = useState<PhotoDiscoveryItem[]>([]);
 
@@ -149,11 +150,18 @@ export const PhotoExplorerView: React.FC<PhotoExplorerViewProps> = ({
       await mediaDb.saveDiscovery(item);
       setResult(item);
       setHistory((prev) => [item, ...prev]);
+      if (data.apiKeyNotice) {
+        setApiKeyNotice(data.apiKeyNotice);
+      } else {
+        setApiKeyNotice('');
+      }
       onDiscoverySaved();
       playSuccessChime();
       speakText(`Look! It is ${item.englishWord}! ${item.kidExplanation}`, 'en-US');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Something went wrong identifying this photo.');
+      const raw = err instanceof Error ? err.message : String(err);
+      const clean = raw.replace(/\{.*?\}/g, '').trim();
+      setErrorMsg(clean || 'Could not analyze photo. Please try uploading or snapping again!');
     } finally {
       setLoading(false);
     }
@@ -295,6 +303,12 @@ export const PhotoExplorerView: React.FC<PhotoExplorerViewProps> = ({
                     <Volume2 className="w-4 h-4" />
                   </button>
                 </div>
+
+                {apiKeyNotice && (
+                  <div className="bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] rounded-xl px-3.5 py-2.5 text-xs flex items-center gap-2">
+                    <span>💡 {apiKeyNotice}</span>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="text-center py-8">

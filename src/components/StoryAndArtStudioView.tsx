@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArtworkItem, ChildProfile, ImaginedStoryItem } from '../types';
+import { ArtworkItem, ChildProfile, ImaginedStoryItem, VoiceRecordingItem } from '../types';
 import { playPopSound, playSuccessChime, speakText } from '../utils/audio';
 import { mediaDb } from '../utils/mediaDb';
 import { BookHeart, Brush, Loader2, Mic, Palette, Save, Sparkles, Trash2, Undo2, Volume2 } from 'lucide-react';
@@ -27,9 +27,19 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
   const [childIdea, setChildIdea] = useState('');
   const [storyLoading, setStoryLoading] = useState(false);
   const [storyError, setStoryError] = useState('');
+  const [apiKeyNotice, setApiKeyNotice] = useState('');
   const [activeStory, setActiveStory] = useState<ImaginedStoryItem | null>(null);
   const [savedStories, setSavedStories] = useState<ImaginedStoryItem[]>([]);
   const [isListeningIdea, setIsListeningIdea] = useState(false);
+
+  // Story narration recording state
+  const [isRecordingStoryVoice, setIsRecordingStoryVoice] = useState(false);
+  const [storyVoiceBlob, setStoryVoiceBlob] = useState<Blob | null>(null);
+  const [storyVoiceUrl, setStoryVoiceUrl] = useState<string | null>(null);
+  const [storySavedNotice, setStorySavedNotice] = useState<string>('');
+  const storyVoiceStreamRef = useRef<MediaStream | null>(null);
+  const storyVoiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const storyVoiceChunksRef = useRef<Blob[]>([]);
 
   // Drawing Canvas state
   const drawContainerRef = useRef<HTMLDivElement | null>(null);
@@ -53,6 +63,10 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
     mediaDb.getArtworks().then((list) => {
       setArtworks(list.filter((a) => a.childId === activeChild.id));
     });
+    return () => {
+      if (storyVoiceUrl) URL.revokeObjectURL(storyVoiceUrl);
+      storyVoiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
   }, [activeChild.id]);
 
   // Initialize blank warm-cream drawing canvas
@@ -85,13 +99,13 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
     };
     const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!Ctor) {
-      setStoryError('Speech input is not available on this browser—type or tap an imagination prompt below!');
+      setStoryError('Speech input is not available on this browser — type or tap a starter idea below!');
       return;
     }
     setStoryError('');
     setIsListeningIdea(true);
     const rec = new Ctor();
-    rec.lang = 'en-US';
+    rec.lang = /[\u4e00-\u9fff]/.test(childIdea) ? 'zh-CN' : 'en-US';
     rec.onresult = (e) => {
       const said = e.results?.[0]?.[0]?.transcript || '';
       setChildIdea((prev) => (prev ? `${prev} ${said}` : said));
@@ -99,6 +113,60 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
     rec.onerror = () => setIsListeningIdea(false);
     rec.onend = () => setIsListeningIdea(false);
     rec.start();
+  };
+
+  const startRecordingStoryVoice = async () => {
+    setStorySavedNotice('');
+    setStoryVoiceBlob(null);
+    if (storyVoiceUrl) URL.revokeObjectURL(storyVoiceUrl);
+    setStoryVoiceUrl(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      storyVoiceStreamRef.current = stream;
+      const rec = new MediaRecorder(stream);
+      storyVoiceChunksRef.current = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) storyVoiceChunksRef.current.push(e.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(storyVoiceChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        setStoryVoiceBlob(blob);
+        const url = URL.createObjectURL(blob);
+        setStoryVoiceUrl(url);
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      storyVoiceRecorderRef.current = rec;
+      rec.start();
+      setIsRecordingStoryVoice(true);
+      playPopSound();
+    } catch {
+      setStoryError('Microphone permission is needed to record your child narrating their story.');
+    }
+  };
+
+  const stopRecordingStoryVoice = () => {
+    setIsRecordingStoryVoice(false);
+    if (storyVoiceRecorderRef.current && storyVoiceRecorderRef.current.state !== 'inactive') {
+      storyVoiceRecorderRef.current.stop();
+    }
+  };
+
+  const saveStoryVoiceToKeepsake = async () => {
+    if (!storyVoiceBlob || !activeStory) return;
+    const item: VoiceRecordingItem = {
+      id: `voice-story-${Date.now()}`,
+      childId: activeChild.id,
+      wordLabel: `Story: ${activeStory.title}`,
+      spokenTranscript: `${activeChild.name} told the story of "${activeStory.title}"`,
+      kind: 'story',
+      createdAt: Date.now(),
+      audioBlob: storyVoiceBlob,
+    };
+    await mediaDb.saveVoice(item);
+    playSuccessChime();
+    setStorySavedNotice(`Saved ${activeChild.name}’s story narration! Replay it in Parent Dashboard anytime.`);
+    onCreated('story');
+    setTimeout(() => setStorySavedNotice(''), 4500);
   };
 
   const generateStory = async (ideaOverride?: string) => {
@@ -136,11 +204,18 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
       await mediaDb.saveStory(item);
       setActiveStory(item);
       setSavedStories((prev) => [item, ...prev]);
+      if (data.apiKeyNotice) {
+        setApiKeyNotice(data.apiKeyNotice);
+      } else {
+        setApiKeyNotice('');
+      }
       onCreated('story');
       playSuccessChime();
       speakText(`${item.title}. ${item.scenes?.[0]?.caption || ''}`, 'en-US');
     } catch (err) {
-      setStoryError(err instanceof Error ? err.message : 'Unable to create story right now.');
+      const raw = err instanceof Error ? err.message : String(err);
+      const clean = raw.replace(/\{.*?\}/g, '').trim();
+      setStoryError(clean || 'Unable to create story right now. Try a starter idea below!');
     } finally {
       setStoryLoading(false);
     }
@@ -384,6 +459,74 @@ export const StoryAndArtStudioView: React.FC<StoryAndArtStudioViewProps> = ({
               <p className="text-xs font-semibold text-[#92400E]">What {activeChild.name} Is Imagining (Parent Note)</p>
               <p className="text-sm text-[#2B241D] mt-0.5">{activeStory.parentNote}</p>
             </div>
+
+            {/* Child Story Recording Studio */}
+            <div className="bg-white border border-[#E8DFD1] rounded-xl p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-semibold text-[#2B241D] flex items-center gap-1.5">
+                    <Mic className="w-3.5 h-3.5 text-[#E07A5F]" />
+                    Record {activeChild.name} Telling This Story
+                  </h4>
+                  <p className="text-[11px] text-[#7A6D61]">
+                    Let your child narrate their story in their own sweet words to save as a family audio keepsake!
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isRecordingStoryVoice ? (
+                    <button
+                      type="button"
+                      onClick={startRecordingStoryVoice}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E07A5F] hover:bg-[#C9654B] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Mic className="w-3.5 h-3.5" />
+                      Record My Story Voice
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={stopRecordingStoryVoice}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2B241D] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Stop Recording
+                    </button>
+                  )}
+                  {storyVoiceUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const audio = new Audio(storyVoiceUrl);
+                        audio.play().catch(() => {});
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3D7A5A] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      Play Recording
+                    </button>
+                  )}
+                  {storyVoiceBlob && (
+                    <button
+                      type="button"
+                      onClick={saveStoryVoiceToKeepsake}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#CA8A04] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Save to Keepsakes
+                    </button>
+                  )}
+                </div>
+              </div>
+              {storySavedNotice && (
+                <p className="text-xs font-medium text-[#2B5B41] bg-[#F4FAF6] border border-[#D4E9DB] px-3 py-1.5 rounded-lg">
+                  {storySavedNotice}
+                </p>
+              )}
+            </div>
+
+            {apiKeyNotice && (
+              <div className="bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] rounded-xl px-3.5 py-2.5 text-xs flex items-center gap-2">
+                <span>💡 {apiKeyNotice}</span>
+              </div>
+            )}
           </div>
         )}
 

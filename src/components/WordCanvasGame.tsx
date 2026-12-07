@@ -9,6 +9,8 @@ interface WordCanvasGameProps {
   ageTier: AgeTierId;
   lang?: GameLanguage;
   highScore: number;
+  wordProgress?: { current: number; total: number };
+  onNextWord?: () => void;
   onScoreEarned: (points: number, newScore: number) => void;
   onWordMastered: (wordId: string) => void;
 }
@@ -30,6 +32,8 @@ export const WordCanvasGame: React.FC<WordCanvasGameProps> = ({
   ageTier,
   lang = 'en',
   highScore,
+  wordProgress,
+  onNextWord,
   onScoreEarned,
   onWordMastered,
 }) => {
@@ -474,7 +478,7 @@ export const WordCanvasGame: React.FC<WordCanvasGameProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => speakText(word.english, 'en-US')}
+          onClick={() => speakText(word.english.toLowerCase(), 'en-US')}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-lg text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             isZh ? 'bg-[#E07A5F] hover:bg-[#C9654B]' : 'bg-[#3D7A5A] hover:bg-[#316348]'
           }`}
@@ -507,14 +511,32 @@ export const WordCanvasGame: React.FC<WordCanvasGameProps> = ({
           </span>
         </p>
 
-        <button
-          type="button"
-          onClick={initBubbles}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-lg border border-[#DDD1BE] text-xs font-medium text-[#5C5045] hover:bg-[#F7F1E5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          {isZh ? '重置画布' : 'Reset Canvas'}
-        </button>
+        <div className="flex items-center gap-2">
+          {wordProgress && (
+            <span className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-[#F7F1E5] text-[#2B241D] border border-[#E8DFD1]">
+              {isZh ? `词语 ${wordProgress.current}/${wordProgress.total}` : `Word ${wordProgress.current} of ${wordProgress.total}`}
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={initBubbles}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-lg border border-[#DDD1BE] text-xs font-medium text-[#5C5045] hover:bg-[#F7F1E5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            {isZh ? '重置画布' : 'Reset'}
+          </button>
+
+          {onNextWord && (
+            <button
+              type="button"
+              onClick={onNextWord}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[38px] rounded-lg bg-[#3D7A5A] hover:bg-[#316348] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isZh ? '下一个词' : 'Next Word'} ➔
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

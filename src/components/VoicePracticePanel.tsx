@@ -205,8 +205,11 @@ export const VoicePracticePanel: React.FC<VoicePracticePanelProps> = ({
           type="button"
           onClick={() =>
             isZh
-              ? speakText(`跟我一起读：${word.chinese}！`, 'zh-CN')
-              : speakText(`Can you say ${word.english}? ${word.phonicsSounds.join(', ')}, ${word.english}!`, 'en-US')
+              ? speakText(`跟我一起读：${word.chinese}，${word.pinyin}！`, 'zh-CN')
+              : speakText(
+                  `Listen and repeat: ${word.english.toLowerCase()}! ${word.phonicsSounds.join(', ')} — ${word.english.toLowerCase()}!`,
+                  'en-US'
+                )
           }
           className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-lg bg-[#F7F1E5] hover:bg-[#EFE4D1] text-xs font-medium text-[#2B241D] whitespace-nowrap shrink-0 cursor-pointer"
         >

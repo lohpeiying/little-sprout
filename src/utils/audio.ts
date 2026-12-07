@@ -5,6 +5,9 @@ let audioCtx: AudioContext | null = null;
 let activeMelodyTimeout: number | null = null;
 let melodyPlaybackToken = 0;
 let activeTtsAudio: HTMLAudioElement | null = null;
+let activeTtsSource: AudioBufferSourceNode | null = null;
+let activeTtsProgressInterval: number | null = null;
+let activeTtsCancelFn: (() => void) | null = null;
 let ttsPlaybackToken = 0;
 const ttsAudioCache = new Map<string, string>();
 let moveBeatInterval: number | null = null;
@@ -326,6 +329,26 @@ export function stopTtsAudio() {
   ttsPlaybackToken += 1;
   stopSoftBeatPulse();
   stopGentleMelodyBed();
+  stopSpeech();
+  if (activeTtsProgressInterval !== null) {
+    window.clearInterval(activeTtsProgressInterval);
+    activeTtsProgressInterval = null;
+  }
+  if (activeTtsCancelFn) {
+    const cancel = activeTtsCancelFn;
+    activeTtsCancelFn = null;
+    cancel();
+  }
+  if (activeTtsSource) {
+    try {
+      activeTtsSource.onended = null;
+      activeTtsSource.stop();
+      activeTtsSource.disconnect();
+    } catch {
+      // ignore
+    }
+    activeTtsSource = null;
+  }
   if (activeTtsAudio) {
     activeTtsAudio.pause();
     activeTtsAudio.currentTime = 0;
@@ -422,6 +445,115 @@ export function prefetchTtsAudio(
   });
 }
 
+let cachedVoices: SpeechSynthesisVoice[] = [];
+function getAvailableVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  if (cachedVoices.length === 0) {
+    cachedVoices = window.speechSynthesis.getVoices();
+  }
+  return cachedVoices;
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  cachedVoices = window.speechSynthesis.getVoices();
+  window.speechSynthesis.onvoiceschanged = () => {
+    cachedVoices = window.speechSynthesis.getVoices();
+  };
+}
+
+function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = window.atob(base64);
+  const len = binary.length;
+  const buffer = new ArrayBuffer(len);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return buffer;
+}
+
+function speakFallbackForTts(
+  text: string,
+  lang: 'en' | 'zh',
+  token: number,
+  options?: {
+    playbackRate?: number;
+    awaitEnded?: boolean;
+    onStart?: (durationSec: number) => void;
+    onProgress?: (progressRatio: number) => void;
+    onEnd?: () => void;
+  }
+): Promise<boolean> {
+  const cleanSpeakText = text.replace(/♪/g, '').replace(/\n+/g, ', ').trim();
+  const estDurationSec = Math.max(
+    1.6,
+    lang === 'zh' ? cleanSpeakText.length * 0.32 : cleanSpeakText.split(/\s+/).length * 0.52
+  );
+  const baseRate = lang === 'zh' ? 0.85 : 0.9;
+  const rate = options?.playbackRate ? baseRate * options.playbackRate : baseRate;
+
+  if (!options?.awaitEnded) {
+    options?.onStart?.(estDurationSec);
+    speakText(cleanSpeakText, lang === 'zh' ? 'zh-CN' : 'en-US', {
+      rate,
+      onWordCharIndex: (idx) => {
+        if (token === ttsPlaybackToken && cleanSpeakText.length > 0) {
+          options?.onProgress?.(Math.min(1, idx / cleanSpeakText.length));
+        }
+      },
+      onEnd: () => {
+        if (token === ttsPlaybackToken) options?.onEnd?.();
+      },
+    });
+    return Promise.resolve(true);
+  }
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let progressTimer: number | null = null;
+    let safetyTimer: number | null = null;
+    const startedAt = Date.now();
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (progressTimer !== null) window.clearInterval(progressTimer);
+      if (safetyTimer !== null) window.clearTimeout(safetyTimer);
+      if (token === ttsPlaybackToken) {
+        options?.onProgress?.(1);
+        options?.onEnd?.();
+      }
+      resolve(ok);
+    };
+
+    options?.onStart?.(estDurationSec);
+    progressTimer = window.setInterval(() => {
+      if (token !== ttsPlaybackToken || globalMuted) {
+        finish(false);
+        return;
+      }
+      const elapsedSec = (Date.now() - startedAt) / 1000;
+      options?.onProgress?.(Math.min(0.95, elapsedSec / estDurationSec));
+    }, 120);
+
+    safetyTimer = window.setTimeout(() => {
+      finish(token === ttsPlaybackToken && !globalMuted);
+    }, Math.round((estDurationSec + 3) * 1000));
+
+    speakText(cleanSpeakText, lang === 'zh' ? 'zh-CN' : 'en-US', {
+      rate,
+      onWordCharIndex: (idx) => {
+        if (token === ttsPlaybackToken && cleanSpeakText.length > 0) {
+          options?.onProgress?.(Math.min(1, idx / cleanSpeakText.length));
+        }
+      },
+      onEnd: () => {
+        finish(token === ttsPlaybackToken && !globalMuted);
+      },
+    });
+  });
+}
+
 export async function playTtsAudio(
   text: string,
   options?: {
@@ -441,24 +573,132 @@ export async function playTtsAudio(
   }
 ): Promise<boolean> {
   ttsPlaybackToken += 1;
+  if (activeTtsProgressInterval !== null) {
+    window.clearInterval(activeTtsProgressInterval);
+    activeTtsProgressInterval = null;
+  }
+  if (activeTtsCancelFn) {
+    const cancel = activeTtsCancelFn;
+    activeTtsCancelFn = null;
+    cancel();
+  }
+  if (activeTtsSource) {
+    try {
+      activeTtsSource.onended = null;
+      activeTtsSource.stop();
+      activeTtsSource.disconnect();
+    } catch {
+      // ignore
+    }
+    activeTtsSource = null;
+  }
   if (activeTtsAudio) {
     activeTtsAudio.pause();
     activeTtsAudio.currentTime = 0;
     activeTtsAudio = null;
   }
   stopSpeech();
+
   if (globalMuted) {
     options?.onEnd?.();
     return false;
   }
 
+  // Unlock AudioContext synchronously during the tap gesture so mobile Safari/Chrome allow playback after fetch
+  const ctx = getAudioContext();
   const token = ttsPlaybackToken;
+  const resolvedLang: 'en' | 'zh' =
+    options?.lang ??
+    (/[\u4e00-\u9fff]/.test(text) && !/[a-zA-Z]{3,}/.test(text) ? 'zh' : 'en');
 
   try {
     const base64 = await resolveTtsAudioBase64(text, options);
 
     if (token !== ttsPlaybackToken || globalMuted) {
       return false;
+    }
+
+    // Prefer Web Audio Buffer playback (works reliably on iOS/Android after async fetch)
+    if (ctx) {
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+        const audioBuffer = base64ToArrayBuffer(base64);
+        const decoded = await ctx.decodeAudioData(audioBuffer);
+
+        if (token !== ttsPlaybackToken || globalMuted) {
+          return false;
+        }
+
+        const rate = options?.playbackRate || 1;
+        const durationSec = (decoded.duration || 3) / rate;
+        const source = ctx.createBufferSource();
+        source.buffer = decoded;
+        source.playbackRate.value = rate;
+        source.connect(ctx.destination);
+        activeTtsSource = source;
+        options?.onStart?.(durationSec);
+
+        const startedAt = ctx.currentTime;
+        activeTtsProgressInterval = window.setInterval(() => {
+          if (token !== ttsPlaybackToken || globalMuted) {
+            if (activeTtsProgressInterval !== null) {
+              window.clearInterval(activeTtsProgressInterval);
+              activeTtsProgressInterval = null;
+            }
+            return;
+          }
+          const elapsed = Math.max(0, ctx.currentTime - startedAt);
+          if (durationSec > 0) {
+            options?.onProgress?.(Math.min(1, elapsed / durationSec));
+          }
+        }, 80);
+
+        if (options?.awaitEnded) {
+          return await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const finish = (ok: boolean) => {
+              if (settled) return;
+              settled = true;
+              activeTtsCancelFn = null;
+              if (activeTtsProgressInterval !== null) {
+                window.clearInterval(activeTtsProgressInterval);
+                activeTtsProgressInterval = null;
+              }
+              if (activeTtsSource === source) activeTtsSource = null;
+              resolve(ok);
+            };
+            activeTtsCancelFn = () => finish(false);
+            source.onended = () => {
+              if (token === ttsPlaybackToken) {
+                options?.onProgress?.(1);
+                options?.onEnd?.();
+                finish(true);
+              } else {
+                finish(false);
+              }
+            };
+            source.start(0);
+          });
+        }
+
+        source.onended = () => {
+          if (activeTtsProgressInterval !== null) {
+            window.clearInterval(activeTtsProgressInterval);
+            activeTtsProgressInterval = null;
+          }
+          if (activeTtsSource === source) activeTtsSource = null;
+          if (token === ttsPlaybackToken) {
+            options?.onProgress?.(1);
+            options?.onEnd?.();
+          }
+        };
+        source.start(0);
+        return true;
+      } catch {
+        // Fall through to HTMLAudioElement if decodeAudioData fails
+      }
     }
 
     const audio = new Audio(`data:audio/wav;base64,${base64}`);
@@ -510,8 +750,14 @@ export async function playTtsAudio(
           }
           finish(false);
         };
-        audio.play().catch(() => {
-          finish(false);
+        audio.play().catch(async () => {
+          if (token === ttsPlaybackToken) {
+            activeTtsAudio = null;
+            const ok = await speakFallbackForTts(text, resolvedLang, token, options);
+            finish(ok);
+          } else {
+            finish(false);
+          }
         });
       });
     }
@@ -544,7 +790,11 @@ export async function playTtsAudio(
     return true;
   } catch (err) {
     options?.onLoadingChange?.(false);
-    options?.onError?.(err instanceof Error ? err.message : 'Unable to generate voice audio.');
+    const msg = err instanceof Error ? err.message : 'Unable to generate Gemini voice audio.';
+    options?.onError?.(`${msg} Using built-in device teacher voice instead.`);
+    if (token === ttsPlaybackToken && !globalMuted) {
+      return await speakFallbackForTts(text, resolvedLang, token, options);
+    }
     options?.onEnd?.();
     return false;
   }
@@ -555,6 +805,8 @@ export function stopSpeech() {
     window.speechSynthesis.cancel();
   }
 }
+
+let activeSpeechUtterance: SpeechSynthesisUtterance | null = null;
 
 export function speakText(
   text: string,
@@ -575,14 +827,42 @@ export function speakText(
     return;
   }
 
-  window.speechSynthesis.cancel();
+  try {
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+    window.speechSynthesis.cancel();
+  } catch {
+    // ignore
+  }
+
   const utterance = new SpeechSynthesisUtterance(text);
+  activeSpeechUtterance = utterance;
   utterance.lang = lang;
   utterance.rate = options?.rate ?? (lang === 'zh-CN' ? 0.85 : 0.88);
   utterance.pitch = options?.pitch ?? 1.08;
 
-  const voices = window.speechSynthesis.getVoices();
-  const match = voices.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+  const voices = getAvailableVoices();
+  const match = voices.find((v) => {
+    const vLang = v.lang.toLowerCase();
+    const vName = v.name.toLowerCase();
+    if (lang === 'zh-CN') {
+      return (
+        vLang === 'zh-cn' ||
+        vLang === 'zh-sg' ||
+        vLang.startsWith('zh') ||
+        vName.includes('chinese') ||
+        vName.includes('mandarin') ||
+        vName.includes('putonghua')
+      );
+    }
+    return (
+      vLang === 'en-us' ||
+      vLang === 'en-sg' ||
+      vLang === 'en-gb' ||
+      vLang.startsWith('en')
+    );
+  });
   if (match) {
     utterance.voice = match;
   }
@@ -595,11 +875,17 @@ export function speakText(
     };
   }
   utterance.onend = () => {
+    activeSpeechUtterance = null;
     options?.onEnd?.();
   };
   utterance.onerror = () => {
+    activeSpeechUtterance = null;
     options?.onEnd?.();
   };
 
-  window.speechSynthesis.speak(utterance);
+  try {
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    options?.onEnd?.();
+  }
 }

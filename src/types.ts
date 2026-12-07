@@ -197,7 +197,7 @@ export interface VoiceRecordingItem {
   childId: string;
   wordLabel: string;
   spokenTranscript: string;
-  kind?: 'word' | 'singing';
+  kind?: 'word' | 'singing' | 'story';
   createdAt: number;
   audioBlob: Blob;
 }

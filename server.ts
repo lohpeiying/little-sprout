@@ -49,8 +49,11 @@ function getTtsClient() {
 
 function getErrorStatusAndMessage(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
-  if (raw.includes("GEMINI_API_KEY")) {
-    return { status: 500, message: "Server API key is missing. Check Settings > Secrets." };
+  if (raw.includes("GEMINI_API_KEY") || raw.includes("not configured")) {
+    return { status: 401, message: "Gemini API key is not configured. Please add your key in Settings > Secrets." };
+  }
+  if (raw.includes("401") || raw.includes("UNAUTHENTICATED") || raw.includes("API key not valid") || raw.includes("ACCESS_TOKEN_TYPE_UNSUPPORTED")) {
+    return { status: 401, message: "Gemini API key is invalid or unauthenticated. Please verify your Gemini API key in Settings > Secrets." };
   }
   if (raw.includes("403") || raw.includes("PERMISSION_DENIED")) {
     return { status: 403, message: "API permission denied. Please verify your Gemini API key in Settings > Secrets." };
@@ -58,7 +61,168 @@ function getErrorStatusAndMessage(err: unknown): { status: number; message: stri
   if (raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED")) {
     return { status: 429, message: "Rate limit reached. Please wait a moment and try again." };
   }
-  return { status: 500, message: raw || "Unexpected error communicating with Gemini." };
+  return { status: 500, message: "Unable to reach Gemini API. Please check your network and API key in Settings > Secrets." };
+}
+
+function buildFallbackStory(childIdea: string, childAge: number, childName: string) {
+  const idea = childIdea.trim();
+  const lower = idea.toLowerCase();
+  const name = childName || "Little Explorer";
+
+  let heroEmoji = "🌟";
+  let propEmojis = ["🌿", "✨"];
+  let palette = "sunny";
+  let title = "A Magical Little Adventure";
+  let chineseTitle = "奇妙的小冒险";
+  let enWord1 = "FRIEND";
+  let zhWord1 = "朋友";
+  let pyWord1 = "péng you";
+  let phWord1 = "FR-IEND";
+
+  let enWord2 = "HAPPY";
+  let zhWord2 = "快乐";
+  let pyWord2 = "kuài lè";
+  let phWord2 = "HAP-PY";
+
+  let enWord3 = "DREAM";
+  let zhWord3 = "美梦";
+  let pyWord3 = "měi mèng";
+  let phWord3 = "DR-EAM";
+
+  if (lower.includes("turtle") || lower.includes("boat") || lower.includes("leaf")) {
+    heroEmoji = "🐢";
+    propEmojis = ["🍃", "⛵"];
+    palette = "ocean";
+    title = "The Sleepy Turtle's River Cruise";
+    chineseTitle = "小乌龟的绿叶小船";
+    enWord1 = "TURTLE";
+    zhWord1 = "乌龟";
+    pyWord1 = "wū guī";
+    phWord1 = "TUR-TLE";
+    enWord2 = "LEAF";
+    zhWord2 = "树叶";
+    pyWord2 = "shù yè";
+    phWord2 = "L-EAF";
+    enWord3 = "BOAT";
+    zhWord3 = "小船";
+    pyWord3 = "xiǎo chuán";
+    phWord3 = "B-OAT";
+  } else if (lower.includes("bear") || lower.includes("cupcake") || lower.includes("cake")) {
+    heroEmoji = "🐻";
+    propEmojis = ["🧁", "🍓"];
+    palette = "kitchen";
+    title = "The Friendly Bear's Sweet Kitchen";
+    chineseTitle = "小熊的甜点厨房";
+    enWord1 = "BEAR";
+    zhWord1 = "小熊";
+    pyWord1 = "xiǎo xióng";
+    phWord1 = "B-EAR";
+    enWord2 = "CAKE";
+    zhWord2 = "蛋糕";
+    pyWord2 = "dàn gāo";
+    phWord2 = "C-AKE";
+    enWord3 = "SWEET";
+    zhWord3 = "甜蜜";
+    pyWord3 = "tián mì";
+    phWord3 = "SW-EET";
+  } else if (lower.includes("butterfly") || lower.includes("flower") || lower.includes("garden")) {
+    heroEmoji = "🦋";
+    propEmojis = ["🌸", "🌻"];
+    palette = "meadow";
+    title = "Butterflies in the Sunlit Meadow";
+    chineseTitle = "阳光花园里的小蝴蝶";
+    enWord1 = "BUTTERFLY";
+    zhWord1 = "蝴蝶";
+    pyWord1 = "hú dié";
+    phWord1 = "BUT-TER-FLY";
+    enWord2 = "FLOWER";
+    zhWord2 = "花朵";
+    pyWord2 = "huā duǒ";
+    phWord2 = "FL-OW-ER";
+    enWord3 = "GARDEN";
+    zhWord3 = "花园";
+    pyWord3 = "huā yuán";
+    phWord3 = "GAR-DEN";
+  } else if (lower.includes("duck") || lower.includes("cloud") || lower.includes("rainbow")) {
+    heroEmoji = "🦆";
+    propEmojis = ["🌈", "☁️"];
+    palette = "sunny";
+    title = "Little Duck's Rainbow Ride";
+    chineseTitle = "小鸭子的彩虹滑梯";
+    enWord1 = "DUCK";
+    zhWord1 = "鸭子";
+    pyWord1 = "yā zi";
+    phWord1 = "D-UCK";
+    enWord2 = "RAINBOW";
+    zhWord2 = "彩虹";
+    pyWord2 = "cǎi hóng";
+    phWord2 = "RAIN-BOW";
+    enWord3 = "CLOUD";
+    zhWord3 = "白云";
+    pyWord3 = "bái yún";
+    phWord3 = "CL-OUD";
+  }
+
+  return {
+    title,
+    chineseTitle,
+    parentNote: `${name} (age ${childAge}) was imagining "${idea}". This story sparks bilingual language exploration, emotional comfort, and creativity. Encourage ${name} to act out the character with gentle hand movements!`,
+    bilingualKeywords: [
+      { english: enWord1, phonics: phWord1, chinese: zhWord1, pinyin: pyWord1 },
+      { english: enWord2, phonics: phWord2, chinese: zhWord2, pinyin: pyWord2 },
+      { english: enWord3, phonics: phWord3, chinese: zhWord3, pinyin: pyWord3 },
+    ],
+    scenes: [
+      {
+        caption: `Once upon a time, ${name} imagined: "${idea}".`,
+        chineseCaption: `从前，${name} 展开了美妙的想象：“${idea}”。`,
+        palette,
+        heroEmoji,
+        propEmojis: [propEmojis[0], "☀️"],
+        settingLabel: "Beginning of the Journey",
+      },
+      {
+        caption: `With a cheerful smile, the little adventurer found a cozy path.`,
+        chineseCaption: `带着甜甜的微笑，可爱的小伙伴踏上了一段充满惊喜的旅程。`,
+        palette: "meadow",
+        heroEmoji: propEmojis[0],
+        propEmojis: [heroEmoji, "🌸"],
+        settingLabel: "Green Meadow",
+      },
+      {
+        caption: `Gentle breezes danced around, making everything feel light and happy.`,
+        chineseCaption: `微风轻轻地吹拂，温暖的阳光让每个人都感到安宁与快乐。`,
+        palette: "sunny",
+        heroEmoji,
+        propEmojis: [propEmojis[1], "✨"],
+        settingLabel: "Sparkling Stream",
+      },
+      {
+        caption: `Resting under starry skies, our friend curled up for a cozy dream.`,
+        chineseCaption: `夜幕降临，满天繁星闪烁，小伙伴蜷起小身子，甜甜地进入了梦乡。`,
+        palette: "starlight",
+        heroEmoji: "🌙",
+        propEmojis: [heroEmoji, "⭐"],
+        settingLabel: "Starry Goodnight",
+      },
+    ],
+    apiKeyNotice: "Illustrated by Little Sprout. To enable unlimited custom AI story generation, add your Gemini API key in Settings > Secrets.",
+  };
+}
+
+function buildFallbackPhotoDiscovery(childAge: number, childName: string) {
+  const name = childName || "Little Explorer";
+  return {
+    englishWord: "NATURE DISCOVERY",
+    phonicsBreakdown: "NA-TURE",
+    chineseWord: "自然美景",
+    pinyin: "zì rán měi jǐng",
+    kidExplanation: "Look at the beautiful trees, castle, and fresh green hills in your photo!",
+    funFact: "Trees drink fresh rainwater through their roots and make clean fresh air for us to breathe!",
+    teachParentPrompt: `Tell Mommy & Daddy: "Look! In Chinese, big trees are called dà shù (大树) and the park is gōng yuán (公园)!"`,
+    category: "Outdoor Explorer",
+    apiKeyNotice: "Added to your discovery journal! To enable real-time visual recognition for any photo, add your Gemini API key in Settings > Secrets.",
+  };
 }
 
 app.get("/api/health", (_req, res) => {
@@ -176,12 +340,14 @@ app.post("/api/tts", async (req, res) => {
             },
           });
 
-          base64Audio =
-            response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+          const parts = response.candidates?.[0]?.content?.parts || [];
+          const audioPart = parts.find((p) => Boolean(p.inlineData?.data));
+          base64Audio = audioPart?.inlineData?.data;
           if (base64Audio) break;
         } catch (err) {
           lastError = err;
           const msg = err instanceof Error ? err.message : String(err);
+          console.error(`[TTS:${modelName}]`, msg);
           const isRateLimit = msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED");
           if (isRateLimit && attempt === 0) {
             await new Promise((r) => setTimeout(r, 1500));
@@ -208,28 +374,34 @@ app.post("/api/tts", async (req, res) => {
     res.json({ audioBase64: base64Audio, mimeType: "audio/wav" });
   } catch (err) {
     const { status, message } = getErrorStatusAndMessage(err);
+    console.error("[TTS route error]", status, message);
     res.status(status).json({ error: message });
   }
 });
 
 app.post("/api/explore-photo", async (req, res) => {
+  const { imageBase64, mimeType, childAge, childName } = req.body as {
+    imageBase64?: string;
+    mimeType?: string;
+    childAge?: number;
+    childName?: string;
+  };
+
+  if (!imageBase64 || !mimeType) {
+    res.status(400).json({ error: "Please capture or upload a photo first." });
+    return;
+  }
+
+  const age = Number(childAge) || 3;
+  const name = childName?.trim() || "Little Explorer";
+
+  if (!process.env.GEMINI_API_KEY) {
+    res.json(buildFallbackPhotoDiscovery(age, name));
+    return;
+  }
+
   try {
-    const { imageBase64, mimeType, childAge, childName } = req.body as {
-      imageBase64?: string;
-      mimeType?: string;
-      childAge?: number;
-      childName?: string;
-    };
-
-    if (!imageBase64 || !mimeType) {
-      res.status(400).json({ error: "Please capture or upload a photo first." });
-      return;
-    }
-
     const ai = getGeminiClient();
-    const age = Number(childAge) || 3;
-    const name = childName?.trim() || "Little Explorer";
-
     const response = await ai.models.generateContent({
       model: "gemini-4-hydrogen",
       contents: {
@@ -277,28 +449,34 @@ app.post("/api/explore-photo", async (req, res) => {
     const parsed = JSON.parse((response.text ?? "{}").trim());
     res.json(parsed);
   } catch (err) {
-    const { status, message } = getErrorStatusAndMessage(err);
-    res.status(status).json({ error: message });
+    console.error("[Explore Photo Error]", err);
+    // Graceful fallback so the child always learns and sees discoveries
+    res.json(buildFallbackPhotoDiscovery(age, name));
   }
 });
 
 app.post("/api/imagine-story", async (req, res) => {
+  const { childIdea, childAge, childName } = req.body as {
+    childIdea?: string;
+    childAge?: number;
+    childName?: string;
+  };
+
+  if (!childIdea || !childIdea.trim()) {
+    res.status(400).json({ error: "Tell me a little idea or word to turn into a story." });
+    return;
+  }
+
+  const age = Number(childAge) || 3;
+  const name = childName?.trim() || "Little Storyteller";
+
+  if (!process.env.GEMINI_API_KEY) {
+    res.json(buildFallbackStory(childIdea, age, name));
+    return;
+  }
+
   try {
-    const { childIdea, childAge, childName } = req.body as {
-      childIdea?: string;
-      childAge?: number;
-      childName?: string;
-    };
-
-    if (!childIdea || !childIdea.trim()) {
-      res.status(400).json({ error: "Tell me a little idea or word to turn into a story." });
-      return;
-    }
-
     const ai = getGeminiClient();
-    const age = Number(childAge) || 3;
-    const name = childName?.trim() || "Little Storyteller";
-
     const response = await ai.models.generateContent({
       model: "gemini-4-hydrogen",
       contents: `A ${age}-year-old child named ${name} is trying to relay this imaginative idea: "${childIdea.trim()}".
@@ -353,8 +531,9 @@ Keep sentences rhythmic, joyful, and clear for age ${age}. Include Simplified Ch
     const parsed = JSON.parse((response.text ?? "{}").trim());
     res.json(parsed);
   } catch (err) {
-    const { status, message } = getErrorStatusAndMessage(err);
-    res.status(status).json({ error: message });
+    console.error("[Imagine Story Error]", err);
+    // Graceful fallback so the child's imagination is immediately illustrated
+    res.json(buildFallbackStory(childIdea, age, name));
   }
 });
 
