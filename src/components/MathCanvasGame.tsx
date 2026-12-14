@@ -13,7 +13,7 @@ interface MathCanvasGameProps {
   onUnlockMathBadge: () => void;
 }
 
-const MATH_EMOJIS = ['🍎', '🦆', '⭐', '🍓', '🐢', '🌸', '🎈', '🍪', '🦋', '🍊'];
+const MATH_EMOJIS = ['🍎', '🦆', '⭐', '🍓', '🐢', '🌸', '🎈', '🍪', '🦋', '🍊', '🚆', '🍞', '🦦', '🎡', '🥮'];
 
 function makeUniqueChoices(answer: number, minVal: number, maxVal: number): number[] {
   const set = new Set<number>([answer]);

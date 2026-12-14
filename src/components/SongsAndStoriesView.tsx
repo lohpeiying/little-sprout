@@ -1,15 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AgeTierId, ChildProfile, PhonicsSong, VoiceRecordingItem } from '../types';
+import { AgeTierId, ChildProfile, MelodyNote, PhonicsSong, VoiceRecordingItem } from '../types';
 import { PHONICS_SONGS, STORIES_AND_FABLES } from '../data/curriculum';
 import {
+  getExactLineMelody,
+  getMelodyDurationMs,
+  playClapCountIn,
   playPopSound,
   playSuccessChime,
+  playTambourineTap,
   playTimedMelody,
   playTone,
   playTtsAudio,
+  playYourTurnChime,
   prefetchTtsAudio,
-  startGentleMelodyBed,
-  startSoftBeatPulse,
+  sanitizeSingTextForSpeech,
+  speakTeacherAsync,
   stopGentleMelodyBed,
   stopSoftBeatPulse,
   stopSongMelody,
@@ -212,7 +217,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
   // Song playback state (interactive karaoke & interactive teacher sing-along)
   const [playingSongId, setPlayingSongId] = useState<string | null>(null);
   const [songPlayMode, setSongPlayMode] = useState<'karaoke' | 'teacher' | 'listenFull' | null>(null);
-  const [teacherEchoMode, setTeacherEchoMode] = useState<boolean>(false);
+  const [teacherEchoMode, setTeacherEchoMode] = useState<boolean>(true);
   const [teacherPhase, setTeacherPhase] = useState<'listening' | 'yourTurn' | null>(null);
   const [activeLyricIdx, setActiveLyricIdx] = useState<number>(-1);
   const [activeBeatPulse, setActiveBeatPulse] = useState(0);
@@ -234,7 +239,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
   const [isReading, setIsReading] = useState(false);
   const [rhymeListenFull, setRhymeListenFull] = useState(false);
   const [rhymeMode, setRhymeMode] = useState<'karaoke' | 'singAlong' | 'teacher'>('karaoke');
-  const [rhymeEchoMode, setRhymeEchoMode] = useState<boolean>(false);
+  const [rhymeEchoMode, setRhymeEchoMode] = useState<boolean>(true);
   const [rhymeSingPhase, setRhymeSingPhase] = useState<'listening' | 'yourTurn' | 'slowPinyin' | null>(null);
   const [activeLineIdx, setActiveLineIdx] = useState<number>(-1);
   const [activeWordIdx, setActiveWordIdx] = useState<number>(-1);
@@ -371,9 +376,10 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     const playBpm = Math.max(60, Math.round(song.bpm * (tempoSlow ? 0.72 : 1)));
     playTimedMelody(song.melody, playBpm, {
       loop: false,
-      withBeat: true,
+      withBeat: false,
       withHarmony: true,
-      volume: 0.14,
+      withVocalLead: true,
+      volume: 0.145,
       onNote: (noteIdx, elapsedBeats) => {
         setActiveBeatPulse(noteIdx);
         const freq = song.melody[noteIdx]?.freq || 0;
@@ -390,7 +396,59 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     });
   };
 
-  // Helper: cleanly speak/sing EN, ZH, or both sequentially with native single-language voices
+  const getLineMelodySlice = (
+    melody: MelodyNote[] | undefined,
+    lineIdx: number,
+    totalLines: number
+  ): number[] => {
+    if (!melody || melody.length === 0) return [523.25, 659.25, 783.99];
+    const perLine = Math.max(2, Math.floor(melody.length / Math.max(1, totalLines)));
+    const start = (lineIdx * perLine) % melody.length;
+    const slice: number[] = [];
+    for (let j = 0; j < Math.min(4, melody.length); j++) {
+      const f = melody[(start + j) % melody.length]?.freq;
+      if (f && f > 0) slice.push(f);
+    }
+    return slice.length > 0 ? slice : [523.25, 659.25, 783.99];
+  };
+
+  const getClassroomActionCue = (title: string, lineIdx: number, lang: 'en' | 'zh' | 'both') => {
+    const t = title.toLowerCase();
+    const isZhOnly = lang === 'zh';
+    if (t.includes('twinkle') || t.includes('star')) {
+      return isZhOnly
+        ? '✨ 老师提示：伸出小手，像小星星一样一闪一闪地扭动手指！'
+        : '✨ Teacher Action: Wiggle your fingers high in the sky like twinkling stars!';
+    }
+    if (t.includes('bus') || t.includes('wheel')) {
+      return isZhOnly
+        ? '🚌 老师提示：举起双手，像巴士车轮一样转圈圈吧！'
+        : '🚌 Teacher Action: Roll your arms round and round like big bus wheels!';
+    }
+    if (t.includes('tiger')) {
+      return isZhOnly
+        ? '🐯 老师提示：伸出可爱的小老虎爪子，跟着节拍摇摆！'
+        : '🐯 Teacher Action: Show your playful tiger paws and sway to the rhythm!';
+    }
+    if (t.includes('abc') || t.includes('letter') || t.includes('phonics')) {
+      return isZhOnly
+        ? '👏 老师提示：每唱一个音，就跟着老师拍一下手！'
+        : '👏 Teacher Action: Clap your hands softly on every sound and letter!';
+    }
+    const genericEn = [
+      '👏 Teacher Action: Clap your hands gently to the beat!',
+      '😊 Teacher Action: Sing with a big bright smile!',
+      '🙌 Teacher Action: Sway side to side like a happy tree!',
+    ];
+    const genericZh = [
+      '👏 老师提示：跟着节拍轻轻拍拍小手吧！',
+      '😊 老师提示：扬起大大的笑脸，跟老师一起唱！',
+      '🙌 老师提示：像快乐的小树苗一样左右摇摆吧！',
+    ];
+    return (isZhOnly ? genericZh : genericEn)[lineIdx % 3];
+  };
+
+  // Helper: cleanly speak/sing EN, ZH, or both sequentially with exact synced line melody
   const playBilingualLineCleanly = async (
     enText: string,
     zhText: string,
@@ -400,15 +458,48 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     onUnitProgress?: (unit: 'en' | 'zh', ratio: number) => void,
     playbackRate?: number,
     enSongTitle?: string,
-    zhSongTitle?: string
+    zhSongTitle?: string,
+    melodyCue?: number[],
+    lineMelodyNotes?: MelodyNote[],
+    melodyBpm = 108
   ): Promise<boolean> => {
-    const cleanEn = enText.replace(/-/g, ' ');
+    const cleanEn = sanitizeSingTextForSpeech(enText);
     const ttsMode = singing ? 'singAlong' : 'standard';
+    const resolvedMelodyCue =
+      lineMelodyNotes && lineMelodyNotes.length > 0
+        ? lineMelodyNotes.map((n) => n.freq).filter((f) => f > 0)
+        : melodyCue;
+
+    const startLineAccompaniment = () => {
+      if (!singing || !lineMelodyNotes || lineMelodyNotes.length === 0) return;
+      playTimedMelody(lineMelodyNotes, melodyBpm, {
+        loop: false,
+        withBeat: false,
+        withHarmony: true,
+        withVocalLead: true,
+        volume: 0.105,
+        onNote: (noteIdx) => {
+          if (playbackTokenRef.current === token) {
+            setActiveBeatPulse(noteIdx);
+            const freq = lineMelodyNotes[noteIdx]?.freq || 0;
+            setActiveNoteFreq(freq > 0 ? freq : null);
+          }
+        },
+        onComplete: () => {
+          if (playbackTokenRef.current === token) {
+            setActiveNoteFreq(null);
+          }
+        },
+      });
+    };
+
     if (langChoice === 'en' || langChoice === 'both') {
       if (playbackTokenRef.current !== token) return false;
+      startLineAccompaniment();
       const ok = await playTtsAudio(cleanEn, {
         lang: 'en',
         singing,
+        melodyCue: resolvedMelodyCue,
         ttsMode,
         songTitle: singing ? enSongTitle : undefined,
         voiceName: 'Kore',
@@ -418,14 +509,20 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         onProgress: (r) => onUnitProgress?.('en', r),
         onError: setVoiceError,
       });
+      stopSongMelody();
       if (!ok || playbackTokenRef.current !== token) return false;
+      if (langChoice === 'both') {
+        await new Promise((r) => setTimeout(r, 240));
+      }
     }
 
     if (langChoice === 'zh' || langChoice === 'both') {
       if (playbackTokenRef.current !== token) return false;
+      startLineAccompaniment();
       const ok = await playTtsAudio(zhText, {
         lang: 'zh',
         singing,
+        melodyCue: resolvedMelodyCue,
         ttsMode,
         songTitle: singing ? zhSongTitle || enSongTitle : undefined,
         voiceName: 'Zephyr',
@@ -435,13 +532,68 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         onProgress: (r) => onUnitProgress?.('zh', r),
         onError: setVoiceError,
       });
+      stopSongMelody();
       if (!ok || playbackTokenRef.current !== token) return false;
     }
 
     return true;
   };
 
-  // Continuous full-verse Teacher Singing with synchronized line highlighting & prefetching
+  // Play a clean, melodious instrumental + vocal-guide echo gap so the child can sing on tune
+  const runChildEchoTurnGap = async (
+    lineMelodyNotes: MelodyNote[],
+    melodyBpm: number,
+    token: number,
+    resolveRef: React.MutableRefObject<((action: 'next' | 'repeat') => void) | null>,
+    timerRef?: React.MutableRefObject<number | null>
+  ): Promise<'next' | 'repeat'> => {
+    playYourTurnChime();
+    await new Promise((r) => setTimeout(r, 240));
+    if (playbackTokenRef.current !== token) return 'next';
+
+    const gapDurationMs = Math.max(
+      3200,
+      Math.min(5400, getMelodyDurationMs(lineMelodyNotes, melodyBpm) + 850)
+    );
+
+    playTimedMelody(lineMelodyNotes, melodyBpm, {
+      loop: false,
+      withBeat: false,
+      withHarmony: true,
+      withVocalLead: true,
+      volume: 0.135,
+      onNote: (noteIdx) => {
+        if (playbackTokenRef.current === token) {
+          setActiveBeatPulse(noteIdx);
+          const freq = lineMelodyNotes[noteIdx]?.freq || 0;
+          setActiveNoteFreq(freq > 0 ? freq : null);
+        }
+      },
+      onComplete: () => {
+        if (playbackTokenRef.current === token) {
+          setActiveNoteFreq(null);
+        }
+      },
+    });
+
+    const action = await new Promise<'next' | 'repeat'>((resolve) => {
+      resolveRef.current = resolve;
+      const tid = window.setTimeout(() => {
+        if (timerRef) timerRef.current = null;
+        if (resolveRef.current === resolve) {
+          resolveRef.current = null;
+          resolve('next');
+        }
+      }, gapDurationMs);
+      if (timerRef) timerRef.current = tid;
+    });
+
+    stopSongMelody();
+    setActiveNoteFreq(null);
+    return action;
+  };
+
+  // Continuous full-verse Teacher Singing with synchronized line melody & prefetching
   const playContinuousVerseSingAlong = async (
     lines: { en: string; zh: string; beats?: number }[],
     startIdx: number,
@@ -450,7 +602,9 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     zhSongTitle: string,
     token: number,
     playbackRate: number,
-    onLineProgress: (lineIdx: number, unit: 'en' | 'zh', lineRatio: number) => void
+    onLineProgress: (lineIdx: number, unit: 'en' | 'zh', lineRatio: number) => void,
+    melody?: MelodyNote[],
+    melodyBpm = 108
   ): Promise<boolean> => {
     for (let idx = startIdx; idx < lines.length; idx++) {
       if (playbackTokenRef.current !== token) return false;
@@ -461,7 +615,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       const nextLine = lines[idx + 1];
       if (nextLine) {
         if (langChoice === 'en' || langChoice === 'both') {
-          prefetchTtsAudio(nextLine.en.replace(/-/g, ' '), {
+          prefetchTtsAudio(sanitizeSingTextForSpeech(nextLine.en), {
             lang: 'en',
             singing: true,
             ttsMode: 'singAlong',
@@ -480,6 +634,8 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         }
       }
 
+      const lineCue = getLineMelodySlice(melody, idx, lines.length);
+      const lineNotes = getExactLineMelody(melody, lines, idx);
       const ok = await playBilingualLineCleanly(
         line.en,
         line.zh,
@@ -489,13 +645,16 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         (unit, ratio) => onLineProgress(idx, unit, ratio),
         playbackRate,
         enSongTitle,
-        zhSongTitle
+        zhSongTitle,
+        lineCue,
+        lineNotes,
+        melodyBpm
       );
       if (!ok || playbackTokenRef.current !== token) return false;
 
       // Gentle musical breath pause between lines
       if (idx < lines.length - 1 && playbackTokenRef.current === token) {
-        await new Promise((r) => setTimeout(r, 260));
+        await new Promise((r) => setTimeout(r, 380));
       }
     }
     return true;
@@ -519,18 +678,12 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     setSongPlayMode(forceFull ? 'listenFull' : 'teacher');
     setSingingTitle(song.title);
 
-    startGentleMelodyBed(
-      song.melody,
-      beatBpm,
-      (step) => {
-        if (playbackTokenRef.current === token) {
-          setActiveBeatPulse(step);
-          const freq = song.melody[step % song.melody.length]?.freq || 0;
-          setActiveNoteFreq(freq > 0 ? freq : null);
-        }
-      },
-      0.02
-    );
+    if (startIdx === 0 && !forceFull) {
+      setActiveLyricIdx(0);
+      setTeacherPhase('listening');
+      await playClapCountIn();
+      if (playbackTokenRef.current !== token) return;
+    }
 
     if (forceFull || !teacherEchoModeRef.current) {
       setActiveLyricIdx(startIdx);
@@ -543,10 +696,12 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         song.chineseTitle,
         token,
         speechRate,
-        (lineIdx) => setActiveLyricIdx(lineIdx)
+        (lineIdx) => setActiveLyricIdx(lineIdx),
+        song.melody,
+        beatBpm
       );
       if (!ok || playbackTokenRef.current !== token) {
-        stopGentleMelodyBed();
+        stopSongMelody();
         setPlayingSongId(null);
         setSongPlayMode(null);
         setTeacherPhase(null);
@@ -558,7 +713,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         const nextLine = song.lyrics[idx];
         if (!nextLine) return;
         if (effectiveLang === 'en' || effectiveLang === 'both') {
-          prefetchTtsAudio(nextLine.en.replace(/-/g, ' '), {
+          prefetchTtsAudio(sanitizeSingTextForSpeech(nextLine.en), {
             lang: 'en',
             singing: true,
             ttsMode: 'singAlong',
@@ -585,6 +740,8 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         setTeacherPhase('listening');
         prefetchSongLine(i + 1);
 
+        const lineCue = getLineMelodySlice(song.melody, i, song.lyrics.length);
+        const lineNotes = getExactLineMelody(song.melody, song.lyrics, i);
         const ok = await playBilingualLineCleanly(
           line.en,
           line.zh,
@@ -594,10 +751,13 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
           undefined,
           speechRate,
           song.title,
-          song.chineseTitle
+          song.chineseTitle,
+          lineCue,
+          lineNotes,
+          beatBpm
         );
         if (!ok || playbackTokenRef.current !== token) {
-          stopGentleMelodyBed();
+          stopSongMelody();
           setPlayingSongId(null);
           setSongPlayMode(null);
           setTeacherPhase(null);
@@ -607,15 +767,12 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 
         if (teacherEchoModeRef.current && playbackTokenRef.current === token) {
           setTeacherPhase('yourTurn');
-          const action = await new Promise<'next' | 'repeat'>((resolve) => {
-            echoTurnResolveRef.current = resolve;
-            window.setTimeout(() => {
-              if (echoTurnResolveRef.current === resolve) {
-                echoTurnResolveRef.current = null;
-                resolve('next');
-              }
-            }, 3200);
-          });
+          const action = await runChildEchoTurnGap(
+            lineNotes,
+            beatBpm,
+            token,
+            echoTurnResolveRef
+          );
           if (playbackTokenRef.current !== token) return;
           if (action === 'repeat') {
             continue;
@@ -627,8 +784,15 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     }
 
     if (playbackTokenRef.current === token) {
-      stopGentleMelodyBed();
+      stopSongMelody();
       playSuccessChime();
+      if (!forceFull) {
+        const finaleText =
+          effectiveLang === 'zh'
+            ? `哇，${activeChild.name}唱得太棒了！给你一个大大的掌声！`
+            : `Hooray, ${activeChild.name}! Wonderful singing!`;
+        void speakTeacherAsync(finaleText, effectiveLang === 'zh' ? 'zh-CN' : 'en-US');
+      }
       setPlayingSongId(null);
       setSongPlayMode(null);
       setTeacherPhase(null);
@@ -656,6 +820,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 
   const handleAdvanceEchoTurn = () => {
     playPopSound();
+    stopSongMelody();
     onAwardStars(1);
     if (teacherPhase === 'yourTurn' && echoTurnResolveRef.current) {
       const resolve = echoTurnResolveRef.current;
@@ -666,6 +831,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 
   const handleTeacherRepeatCurrentLine = () => {
     playPopSound();
+    stopSongMelody();
     if (echoTurnResolveRef.current) {
       const resolve = echoTurnResolveRef.current;
       echoTurnResolveRef.current = null;
@@ -681,7 +847,9 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     zhText: string,
     langChoice: 'en' | 'zh' | 'both',
     enSongTitle?: string,
-    zhSongTitle?: string
+    zhSongTitle?: string,
+    lineNotes?: MelodyNote[],
+    melodyBpm?: number
   ) => {
     stopAllPlayback();
     const token = ++playbackTokenRef.current;
@@ -695,7 +863,10 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       undefined,
       undefined,
       enSongTitle,
-      zhSongTitle
+      zhSongTitle,
+      undefined,
+      lineNotes,
+      melodyBpm
     );
   };
 
@@ -762,20 +933,13 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     setActiveLineIdx(startIdx);
     setActiveWordIdx(0);
 
+    if (startIdx === 0 && !forceFull) {
+      await playClapCountIn();
+      if (playbackTokenRef.current !== token) return;
+    }
+
     const melodyNotes = story.melody || PHONICS_SONGS[0].melody;
-    const melodyBpm = Math.max(60, Math.round((story.bpm || 104) * (tempoSlow ? 0.72 : 1)));
-    startGentleMelodyBed(
-      melodyNotes,
-      melodyBpm,
-      (step) => {
-        if (playbackTokenRef.current === token) {
-          setActiveBeatPulse(step);
-          const freq = melodyNotes[step % melodyNotes.length]?.freq || 0;
-          setActiveNoteFreq(freq > 0 ? freq : null);
-        }
-      },
-      0.02
-    );
+    const melodyBpm = Math.max(60, Math.round((story.bpm || 104) * (tempoSlow ? 0.78 : 1)));
 
     if (forceFull || !rhymeEchoModeRef.current) {
       setRhymeSingPhase('listening');
@@ -798,11 +962,13 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
             const zhUnits = (targetLine.zh.match(/[\u4e00-\u9fff]/g) || Array.from(targetLine.zh)).length;
             setActiveWordIdx(Math.min(zhUnits - 1, Math.max(0, Math.floor(lineRatio * zhUnits))));
           }
-        }
+        },
+        melodyNotes,
+        melodyBpm
       );
 
       if (!ok || playbackTokenRef.current !== token) {
-        stopGentleMelodyBed();
+        stopSongMelody();
         setIsReading(false);
         setRhymeListenFull(false);
         setRhymeSingPhase(null);
@@ -821,7 +987,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
         const nextRhymeLine = story.lines[lIdx + 1];
         if (nextRhymeLine) {
           if (effectiveLang === 'en' || effectiveLang === 'both') {
-            prefetchTtsAudio(nextRhymeLine.en.replace(/-/g, ' '), {
+            prefetchTtsAudio(sanitizeSingTextForSpeech(nextRhymeLine.en), {
               lang: 'en',
               singing: true,
               ttsMode: 'singAlong',
@@ -842,6 +1008,8 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 
         const enUnits = line.en.split(' ').length;
         const zhUnits = (line.zh.match(/[\u4e00-\u9fff]/g) || Array.from(line.zh)).length;
+        const lineCue = getLineMelodySlice(melodyNotes, lIdx, story.lines.length);
+        const lineNotes = getExactLineMelody(melodyNotes, story.lines, lIdx);
         const ok = await playBilingualLineCleanly(
           line.en,
           line.zh,
@@ -858,11 +1026,14 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
           },
           speechRate,
           story.title,
-          story.chineseTitle
+          story.chineseTitle,
+          lineCue,
+          lineNotes,
+          melodyBpm
         );
 
         if (!ok || playbackTokenRef.current !== token) {
-          stopGentleMelodyBed();
+          stopSongMelody();
           setIsReading(false);
           setRhymeSingPhase(null);
           setActiveNoteFreq(null);
@@ -871,16 +1042,13 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 
         if (rhymeEchoModeRef.current && playbackTokenRef.current === token) {
           setRhymeSingPhase('yourTurn');
-          const action = await new Promise<'next' | 'repeat'>((resolve) => {
-            rhymeEchoResolveRef.current = resolve;
-            rhymeAutoTimerRef.current = window.setTimeout(() => {
-              rhymeAutoTimerRef.current = null;
-              if (rhymeEchoResolveRef.current === resolve) {
-                rhymeEchoResolveRef.current = null;
-                resolve('next');
-              }
-            }, 3800);
-          });
+          const action = await runChildEchoTurnGap(
+            lineNotes,
+            melodyBpm,
+            token,
+            rhymeEchoResolveRef,
+            rhymeAutoTimerRef
+          );
           if (playbackTokenRef.current !== token) return;
           if (action === 'repeat') {
             continue;
@@ -892,8 +1060,15 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     }
 
     if (playbackTokenRef.current === token) {
-      stopGentleMelodyBed();
+      stopSongMelody();
       playSuccessChime();
+      if (!forceFull) {
+        const finaleText =
+          effectiveLang === 'zh'
+            ? `哇，${activeChild.name}唱得太好听啦！给你一个大赞！`
+            : `Hooray, ${activeChild.name}! You sang like a star!`;
+        void speakTeacherAsync(finaleText, effectiveLang === 'zh' ? 'zh-CN' : 'en-US');
+      }
       setIsReading(false);
       setRhymeListenFull(false);
       setRhymeSingPhase(null);
@@ -906,6 +1081,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 
   const handleRhymeAdvanceTurn = () => {
     playPopSound();
+    stopSongMelody();
     onAwardStars(1);
     if (rhymeAutoTimerRef.current !== null) {
       window.clearTimeout(rhymeAutoTimerRef.current);
@@ -920,6 +1096,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
 
   const handleRhymeRepeatLine = () => {
     playPopSound();
+    stopSongMelody();
     if (rhymeAutoTimerRef.current !== null) {
       window.clearTimeout(rhymeAutoTimerRef.current);
       rhymeAutoTimerRef.current = null;
@@ -946,7 +1123,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       playbackTokenRef.current += 1;
     }
     const token = playbackTokenRef.current;
-    stopGentleMelodyBed();
+    stopSongMelody();
     setIsReading(true);
     setActiveLineIdx(lineIdx);
     setRhymeSingPhase('slowPinyin');
@@ -956,7 +1133,7 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     const zhUnits = (line.zh.match(/[\u4e00-\u9fff]/g) || Array.from(line.zh)).length;
 
     if (storyLang === 'en' || storyLang === 'both') {
-      await playTtsAudio(line.en.replace(/-/g, ' '), {
+      await playTtsAudio(sanitizeSingTextForSpeech(line.en), {
         lang: 'en',
         singing: false,
         ttsMode: 'phonicsSlow',
@@ -990,13 +1167,21 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     if (playbackTokenRef.current === token) {
       if (inEchoWait) {
         setRhymeSingPhase('yourTurn');
-        startGentleMelodyBed(
+        const lineNotes = getExactLineMelody(
           currentStory.melody || PHONICS_SONGS[0].melody,
-          currentStory.bpm || 104,
-          (step) => {
-            if (playbackTokenRef.current === token) setActiveBeatPulse(step);
-          }
+          currentStory.lines,
+          lineIdx
         );
+        playTimedMelody(lineNotes, currentStory.bpm || 104, {
+          loop: false,
+          withBeat: false,
+          withHarmony: true,
+          withVocalLead: true,
+          volume: 0.13,
+          onNote: (step) => {
+            if (playbackTokenRef.current === token) setActiveBeatPulse(step);
+          },
+        });
       } else {
         setIsReading(false);
         setRhymeSingPhase(null);
@@ -1028,9 +1213,10 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       const playBpm = Math.max(60, Math.round(currentStory.bpm * (tempoSlow ? 0.72 : 1)));
       playTimedMelody(currentStory.melody, playBpm, {
         loop: false,
-        withBeat: true,
+        withBeat: false,
         withHarmony: true,
-        volume: 0.14,
+        withVocalLead: true,
+        volume: 0.145,
         onNote: (noteIdx, elapsedBeats) => {
           setActiveBeatPulse(noteIdx);
           const freq = currentStory.melody?.[noteIdx]?.freq || 0;
@@ -1180,18 +1366,6 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     setStudioPlayMode('fullSong');
     setStudioActiveLineIdx(0);
 
-    startGentleMelodyBed(
-      selectedStudioTrack.melody,
-      beatBpm,
-      (step) => {
-        if (playbackTokenRef.current === token) {
-          const freq = selectedStudioTrack.melody[step % selectedStudioTrack.melody.length]?.freq || 0;
-          setActiveNoteFreq(freq > 0 ? freq : null);
-        }
-      },
-      0.02
-    );
-
     const ok = await playContinuousVerseSingAlong(
       selectedStudioTrack.lines,
       0,
@@ -1200,11 +1374,13 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
       selectedStudioTrack.chineseTitle,
       token,
       speechRate,
-      (lineIdx) => setStudioActiveLineIdx(lineIdx)
+      (lineIdx) => setStudioActiveLineIdx(lineIdx),
+      selectedStudioTrack.melody,
+      beatBpm
     );
 
     if (playbackTokenRef.current === token) {
-      stopGentleMelodyBed();
+      stopSongMelody();
       setStudioPlayMode(null);
       setStudioActiveLineIdx(-1);
       setActiveNoteFreq(null);
@@ -1225,9 +1401,10 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
     const lineBeats = selectedStudioTrack.lines.map((l) => ({ beats: l.beats || 6 }));
     playTimedMelody(selectedStudioTrack.melody, playBpm, {
       loop: false,
-      withBeat: true,
+      withBeat: false,
       withHarmony: true,
-      volume: 0.14,
+      withVocalLead: true,
+      volume: 0.145,
       onNote: (noteIdx, elapsedBeats) => {
         const freq = selectedStudioTrack.melody[noteIdx]?.freq || 0;
         setActiveNoteFreq(freq > 0 ? freq : null);
@@ -1621,21 +1798,36 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                 {/* Interactive Call & Response Cue Bar during Teacher Sing-Along */}
                 {isTeacher && (
                   <div
-                    className={`mt-3 rounded-xl px-4 py-2.5 border flex flex-wrap items-center justify-between gap-3 ${
+                    className={`mt-3 rounded-xl px-4 py-3 border flex flex-wrap items-center justify-between gap-3 ${
                       teacherPhase === 'yourTurn'
                         ? 'bg-[#FFF4E5] border-[#F59E0B] text-[#9A3412]'
                         : 'bg-[#F4FAF6] border-[#B7DBC5] text-[#2B5B41]'
                     }`}
                   >
-                    <p className="text-xs font-bold flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 shrink-0" />
-                      {teacherPhase === 'yourTurn'
-                        ? `Your Turn, ${activeChild.name}! Sing this line aloud and tap "I Sang It!"`
-                        : voiceLoading
-                        ? 'Teacher is tuning up the next line...'
-                        : 'Listen and sing along with Teacher — tap any lyric card to practice that line!'}
-                    </p>
-                    <div className="flex items-center gap-2">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-bold flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 shrink-0" />
+                        {teacherPhase === 'yourTurn'
+                          ? `Your Turn, ${activeChild.name}! Sing along while the music plays...`
+                          : voiceLoading
+                          ? 'Teacher is tuning up the next line...'
+                          : 'Teacher is singing with the melody — listen & tap any line to practice!'}
+                      </p>
+                      <p className="text-[11px] font-medium opacity-90">
+                        {getClassroomActionCue(song.title, Math.max(0, activeLyricIdx), effectiveLang)}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTambourineTap();
+                          setActiveBeatPulse((b) => b + 1);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#F2D18A] text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                      >
+                        👏 Clap Beat!
+                      </button>
                       <button
                         type="button"
                         onClick={handleTeacherRepeatCurrentLine}
@@ -1685,7 +1877,9 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                               line.zh,
                               effectiveLang,
                               song.title,
-                              song.chineseTitle
+                              song.chineseTitle,
+                              getExactLineMelody(song.melody, song.lyrics, i),
+                              Math.max(60, Math.round(song.bpm * (tempoSlow ? 0.78 : 1)))
                             );
                           }
                         }}
@@ -1844,7 +2038,9 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                         line.zh,
                         studioLang,
                         selectedStudioTrack.title,
-                        selectedStudioTrack.chineseTitle
+                        selectedStudioTrack.chineseTitle,
+                        getExactLineMelody(selectedStudioTrack.melody, selectedStudioTrack.lines, idx),
+                        Math.max(60, Math.round(selectedStudioTrack.bpm * (tempoSlow ? 0.78 : 1)))
                       )
                     }
                     className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
@@ -2234,29 +2430,46 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                       : 'bg-[#F4FAF6] border-[#B7DBC5] text-[#2B5B41]'
                   }`}
                 >
-                  <p className="text-xs font-bold flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 shrink-0" />
-                    {!isReading
-                      ? storyLang === 'en'
-                        ? 'English Teacher Sing-Along · Tap "Start English Sing-Along" to sing the full rhyme, or tap any word below!'
-                        : storyLang === 'zh'
-                        ? '中文老师领唱 · Tap "Start 中文 Sing-Along" to sing in Mandarin, or tap any character tile below!'
-                        : 'English + 中文 Sing-Along · Teacher sings full English & Mandarin verses! Tap any word or character to practice.'
-                      : rhymeSingPhase === 'yourTurn'
-                      ? `Your Turn, ${activeChild.name}! Sing along or tap any word/character to hear it slowly.`
-                      : rhymeSingPhase === 'slowPinyin'
-                      ? storyLang === 'en'
-                        ? 'Slow Phonics · Listening closely to each English word...'
-                        : '慢速拼读 · Listening closely to every Chinese tone and Pinyin syllable...'
-                      : voiceLoading
-                      ? 'Teacher is tuning up the singing voice...'
-                      : storyLang === 'en'
-                      ? 'English Teacher Singing · Listen & sing along with gentle melody!'
-                      : '中文老师演唱中 · Listen & sing along with gentle melody!'}
-                  </p>
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      {!isReading
+                        ? storyLang === 'en'
+                          ? 'English Teacher Sing-Along · Tap "Start English Sing-Along" to sing together, or tap any word below!'
+                          : storyLang === 'zh'
+                          ? '中文老师领唱 · Tap "Start 中文 Sing-Along" to sing in Mandarin, or tap any character tile below!'
+                          : 'English + 中文 Sing-Along · Teacher leads English & Mandarin verses with echo turns! Tap any word to practice.'
+                        : rhymeSingPhase === 'yourTurn'
+                        ? `Your Turn, ${activeChild.name}! Sing along while the music plays...`
+                        : rhymeSingPhase === 'slowPinyin'
+                        ? storyLang === 'en'
+                          ? 'Slow Phonics · Listening closely to each English word...'
+                          : '慢速拼读 · Listening closely to every Chinese tone and Pinyin syllable...'
+                        : voiceLoading
+                        ? 'Teacher is tuning up the singing voice...'
+                        : storyLang === 'en'
+                        ? 'English Teacher Singing · Listen & sing along with gentle melody!'
+                        : '中文老师演唱中 · Listen & sing along with gentle melody!'}
+                    </p>
+                    {isReading && activeLineIdx >= 0 && (
+                      <p className="text-[11px] font-medium opacity-90">
+                        {getClassroomActionCue(currentStory.title, activeLineIdx, storyLang)}
+                      </p>
+                    )}
+                  </div>
 
                   {isReading && activeLineIdx >= 0 && (
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTambourineTap();
+                          setActiveBeatPulse((b) => b + 1);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#F2D18A] text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                      >
+                        👏 Clap Beat!
+                      </button>
                       <button
                         type="button"
                         onClick={handleRhymeSlowPractice}
@@ -2304,7 +2517,15 @@ export const SongsAndStoriesView: React.FC<SongsAndStoriesViewProps> = ({
                             line.zh,
                             storyLang,
                             currentStory.title,
-                            currentStory.chineseTitle
+                            currentStory.chineseTitle,
+                            currentStory.kind === 'rhyme'
+                              ? getExactLineMelody(
+                                  currentStory.melody || PHONICS_SONGS[0].melody,
+                                  currentStory.lines,
+                                  lIdx
+                                )
+                              : undefined,
+                            Math.max(60, Math.round((currentStory.bpm || 104) * (tempoSlow ? 0.78 : 1)))
                           );
                         }
                       }}

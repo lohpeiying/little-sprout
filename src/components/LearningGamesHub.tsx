@@ -158,6 +158,7 @@ export const LearningGamesHub: React.FC<LearningGamesHubProps> = ({
   const filteredWords = useMemo(() => {
     return allWordsPool.filter((w) => {
       if (w.ageTier !== selectedTier) return false;
+      if (w.theme === 'sg' && themeFilter !== 'sg') return false;
       if (categoryFilter !== 'all' && w.category !== categoryFilter) return false;
       if (themeFilter === 'mom') return w.isCustom || w.theme === 'mom';
       if (themeFilter !== 'all' && w.theme !== themeFilter) return false;
